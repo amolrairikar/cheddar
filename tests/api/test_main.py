@@ -737,3 +737,78 @@ def test_list_reversed_date_range_is_422(client):
         "/transactions", params={"start_date": "2026-11-02", "end_date": "2026-11-01"})
     assert response.status_code == 422
     assert response.json() == {"detail": "start_date must not be after end_date"}
+
+
+def seed_positions(database, *snapshots):
+    from decimal import Decimal
+
+    from email_parser.parsing.models import InvestmentPosition, PositionSummary
+
+    with closing(db.connect(str(database))) as conn, conn:
+        for account, ticker, snapshot in snapshots:
+            p = InvestmentPosition(ticker, Decimal("10.500"), Decimal("250.10"),
+                                   Decimal("2626.05"), account, "1", snapshot)
+            db.save_position_summary(conn, PositionSummary(account, snapshot, Decimal(0), (p,)))
+
+
+def test_positions_empty_database(client):
+    response = client.get("/positions")
+    assert response.status_code == 200
+    assert response.json() == {"positions": []}
+
+
+def test_positions_shape_and_precision(client, database):
+    seed_positions(database, ("Fidelity 1234", "VTI", "2026-11-20T21:00:00+00:00"))
+    assert client.get("/positions").json() == {"positions": [{
+        "ticker": "VTI", "quantity": "10.500", "price": "250.10", "value": "2626.05",
+        "account": "Fidelity 1234", "account_type": "1",
+        "snapshot_date": "2026-11-20T21:00:00+00:00"}]}
+
+
+def test_positions_default_latest_versus_date_range(client, database):
+    seed_positions(database, ("A", "VTI", "2026-11-10T21:00:00+00:00"),
+                   ("A", "VXUS", "2026-11-20T21:00:00+00:00"))
+    default = client.get("/positions").json()["positions"]
+    assert [p["ticker"] for p in default] == ["VXUS"]
+    ranged = client.get("/positions", params={"start_date": "2026-11-01"}).json()["positions"]
+    assert [p["ticker"] for p in ranged] == ["VTI", "VXUS"]
+    only_first = client.get("/positions", params={"end_date": "2026-11-10"}).json()["positions"]
+    assert [p["ticker"] for p in only_first] == ["VTI"]
+
+
+@pytest.mark.parametrize("params", [
+    {"start_date": "yesterday"}, {"end_date": "86400"}, {"start_date": ""},
+    {"end_date": "2026-02-30"}])
+def test_positions_invalid_date_is_422(client, params):
+    assert client.get("/positions", params=params).status_code == 422
+
+
+def test_positions_reversed_range_is_422(client):
+    response = client.get(
+        "/positions", params={"start_date": "2026-11-02", "end_date": "2026-11-01"})
+    assert response.status_code == 422
+    assert response.json() == {"detail": "start_date must not be after end_date"}
+
+
+def test_positions_database_failure_is_500(client, monkeypatch):
+    def boom(conn, **filters):
+        raise sqlite3.OperationalError("disk error")
+
+    monkeypatch.setattr(db, "list_positions", boom)
+    response = client.get("/positions")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "could not read positions from the database"}
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE", "PUT", "POST"])
+def test_positions_cannot_be_changed(client, database, method):
+    seed_positions(database, ("A", "VTI", "2026-11-20T21:00:00+00:00"))
+    assert client.request(method, "/positions", json={}).status_code == 405
+    assert len(client.get("/positions").json()["positions"]) == 1
+
+
+def test_refresh_then_list_positions(client):
+    FakeIMAP.messages = {"1": case_eml("fidelity/position_summary")}
+    refreshed = client.post("/refresh").json()["parsed"][0]["result"]["positions"]
+    listed = client.get("/positions").json()["positions"]
+    assert listed == sorted(refreshed, key=lambda p: p["ticker"])

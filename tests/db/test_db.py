@@ -349,3 +349,75 @@ def test_filters_combine(conn):
     assert ids(conn, tags=["b"], transaction_types=["Income"]) == [2]
     assert ids(conn, merchants=["m0", "m1"], transaction_types=["Expense"]) == [1]
     assert ids(conn, tags=[]) == [1, 2, 3]
+
+
+def position(account, ticker, snapshot, price="10.00"):
+    return InvestmentPosition(ticker, Decimal("1.5000"), Decimal(price), Decimal("15.00"),
+                              account, "1", snapshot)
+
+
+def save_positions(conn, *positions):
+    for p in positions:
+        db.save_position_summary(conn, PositionSummary(
+            p.account, p.snapshot_date, Decimal(0), (p,)))
+
+
+def listed(conn, **dates):
+    return [(p["account"], p["ticker"], p["snapshot_date"])
+            for p in db.list_positions(conn, **dates)]
+
+
+def test_positions_empty(conn):
+    assert db.list_positions(conn) == []
+
+
+def test_positions_latest_snapshot_per_account(conn):
+    save_positions(
+        conn,
+        position("A", "VTI", "2026-11-20T21:00:00+00:00"),
+        position("A", "VXUS", "2026-11-20T21:00:00+00:00"),
+        position("A", "VTI", "2026-11-22T21:00:00+00:00"),  # VXUS dropped from newest
+        position("B", "BND", "2026-11-25T21:00:00+00:00"),
+        position("B", "BND", "2026-11-10T21:00:00+00:00"),
+    )
+    assert listed(conn) == [
+        ("A", "VTI", "2026-11-22T21:00:00+00:00"),
+        ("B", "BND", "2026-11-25T21:00:00+00:00"),
+    ]
+
+
+def test_positions_same_day_uses_latest_time(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-20T14:00:00+00:00"),
+                   position("A", "VXUS", "2026-11-20T21:00:00+00:00"))
+    assert listed(conn) == [("A", "VXUS", "2026-11-20T21:00:00+00:00")]
+
+
+def test_positions_keep_stored_precision(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00"))
+    [item] = db.list_positions(conn)
+    assert item == {"ticker": "VTI", "quantity": "1.5000", "price": "10.00", "value": "15.00",
+                    "account": "A", "account_type": "1",
+                    "snapshot_date": "2026-11-20T21:00:00+00:00"}
+
+
+def test_positions_date_range_lists_all_snapshots_inclusively(conn):
+    days = ["2026-10-31T23:59:59+00:00", "2026-11-01T00:00:00+00:00",
+            "2026-11-30T23:59:59+00:00", "2026-12-01T00:00:00+00:00"]
+    save_positions(conn, *(position("A", "VTI", d) for d in days))
+    assert [r[2] for r in listed(conn, start_date=Date(2026, 11, 1),
+                                 end_date=Date(2026, 11, 30))] == days[1:3]
+    assert [r[2] for r in listed(conn, start_date=Date(2026, 11, 30))] == days[2:]
+    assert [r[2] for r in listed(conn, end_date=Date(2026, 11, 1))] == days[:2]
+    assert listed(conn, start_date=Date(2027, 1, 1)) == []
+
+
+def test_positions_ordered_by_account_date_ticker(conn):
+    save_positions(
+        conn,
+        position("B", "AAA", "2026-11-01T00:00:00+00:00"),
+        position("A", "ZZZ", "2026-11-02T00:00:00+00:00"),
+        position("A", "BBB", "2026-11-02T00:00:00+00:00"),
+        position("A", "CCC", "2026-11-01T00:00:00+00:00"),
+    )
+    assert [r[:2] for r in listed(conn, start_date=Date(2026, 11, 1))] == [
+        ("A", "CCC"), ("A", "BBB"), ("A", "ZZZ"), ("B", "AAA")]

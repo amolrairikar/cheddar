@@ -36,6 +36,10 @@ class PositionOut(_FromDataclass):
     snapshot_date: str
 
 
+class PositionListResponse(BaseModel):
+    positions: list[PositionOut]
+
+
 class PositionSummaryResult(_FromDataclass):
     type: Literal["position_summary"] = "position_summary"
     account: str
