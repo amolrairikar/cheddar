@@ -112,6 +112,34 @@ def save_position_summary(conn: sqlite3.Connection, s: PositionSummary) -> None:
     )
 
 
+def list_positions(
+    conn: sqlite3.Connection, *, start_date: date | None = None, end_date: date | None = None
+) -> list[dict]:
+    """Positions ordered by account, snapshot date and ticker.
+
+    With neither date, only each account's newest snapshot is listed. With either
+    date, every snapshot whose UTC day is within the inclusive range is listed.
+    """
+    conditions: list[str] = []
+    params: list[str] = []
+    # Stored snapshot dates are UTC ISO 8601, so the first 10 characters are the UTC day.
+    for operator, day in ((">=", start_date), ("<=", end_date)):
+        if day is not None:
+            conditions.append(f"substr(snapshot_date, 1, 10) {operator} ?")
+            params.append(day.isoformat())
+    if not conditions:
+        conditions.append(
+            "snapshot_date = (SELECT MAX(snapshot_date) FROM investment_positions AS latest"
+            " WHERE latest.account = investment_positions.account)")
+    keys = ("ticker", "quantity", "price", "value", "account", "account_type", "snapshot_date")
+    rows = conn.execute(
+        f"SELECT {', '.join(keys)} FROM investment_positions WHERE {' AND '.join(conditions)}"
+        " ORDER BY account, snapshot_date, ticker",
+        params,
+    ).fetchall()
+    return [dict(zip(keys, row)) for row in rows]
+
+
 def soft_delete_transactions(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
     """Mark active transactions deleted; return the ids actually deleted.
 

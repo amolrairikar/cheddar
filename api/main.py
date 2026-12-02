@@ -20,11 +20,12 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from routers import transactions
+from routers import positions, transactions
 from schemas import HealthResponse, RefreshResponse
 
 app = FastAPI(title="cheddar")
 app.include_router(transactions.router)
+app.include_router(positions.router)
 
 _refresh_lock = threading.Lock()
 

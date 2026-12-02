@@ -16,6 +16,7 @@
 | `GET` | [`/transactions`](#get-transactions) | List and filter active or deleted transactions |
 | `PATCH` | [`/transactions/{id}`](#patch-transactionsid) | Edit one transaction |
 | `DELETE` | [`/transactions`](#delete-transactions) | Soft-delete transactions by id |
+| `GET` | [`/positions`](#get-positions) | List investment positions: the latest snapshot per account, or snapshots in a date range |
 
 ## Running the API
 
@@ -294,8 +295,6 @@ With `deleted=true`, each item has `deleted_at` set (for example, `"2026-11-26T1
 | `tags` | string[] | Sorted by character code (uppercase before lowercase). Set with `PATCH`. |
 | `deleted_at` | string or null | Deletion time. `null` for active transactions. |
 
-Investment positions are saved by `/refresh`, but no endpoint lists them yet.
-
 ### Error responses
 
 | Status | When | `detail` |
@@ -421,11 +420,83 @@ Unknown ids don't cause an error; the response is still `200`. An empty `ids` li
 
 ---
 
+## `GET /positions`
+
+Lists investment positions saved by `/refresh`. Positions are read-only: there is no endpoint to edit or delete them. Each position email creates a new dated snapshot. There is no pagination.
+
+### Query parameters
+
+| Name | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `start_date` | date (`YYYY-MM-DD`) | No | None | Earliest snapshot date, inclusive |
+| `end_date` | date (`YYYY-MM-DD`) | No | None | Latest snapshot date, inclusive |
+
+### Filtering rules
+
+- With **neither** date, the response holds each account's **latest snapshot**: all positions whose `snapshot_date` equals that account's newest one. The newest snapshot is chosen per account. A ticker missing from an account's newest snapshot isn't listed.
+- With **either** date, the response holds **every** stored snapshot, not only the latest, whose UTC date is within the range. Either date can be used alone.
+- Dates are compared with the **UTC** date of `snapshot_date`.
+- Positions are ordered by `account`, then `snapshot_date` (oldest first), then `ticker`.
+- Unrecognized parameters are ignored.
+
+### Sample requests
+
+```sh
+# Current holdings (latest snapshot per account)
+curl http://127.0.0.1:8000/positions
+
+# Every snapshot in November
+curl "http://127.0.0.1:8000/positions?start_date=2026-11-01&end_date=2026-11-30"
+```
+
+### `200 OK`
+
+```json
+{
+  "positions": [
+    {
+      "ticker": "VTI",
+      "quantity": "10.000",
+      "price": "250.00",
+      "value": "2500.00",
+      "account": "Fidelity 6789",
+      "account_type": "1",
+      "snapshot_date": "2026-11-20T21:00:00+00:00"
+    }
+  ]
+}
+```
+
+If nothing matches, the response is `{"positions": []}`.
+
+### Response fields
+
+| Field | Type | Description |
+|---|---|---|
+| `ticker` | string | Symbol |
+| `quantity` | decimal string | Quantity held, with the stored precision |
+| `price` | decimal string | Price per unit |
+| `value` | decimal string | Position value |
+| `account` | string | Account label |
+| `account_type` | string | Numeric code from the email's `Acct Type` column |
+| `snapshot_date` | string | ISO 8601 UTC timestamp of the email |
+
+### Error responses
+
+| Status | When | `detail` |
+|---|---|---|
+| `405` | `PATCH`, `PUT`, `POST` or `DELETE` is sent to `/positions` | `Method Not Allowed` |
+| `422` | A date isn't a valid `YYYY-MM-DD` date | [ValidationError](#validationerror) list |
+| `422` | `start_date` is after `end_date` | `start_date must not be after end_date` (a string) |
+| `500` | The database can't be read | `could not read positions from the database` |
+
+---
+
 ## ValidationError
 
 FastAPI returns this format for `422` responses, with two exceptions where `detail` is a string:
 
-- `start_date must not be after end_date`, from `GET /transactions`.
+- `start_date must not be after end_date`, from `GET /transactions` and `GET /positions`.
 - `text must be valid Unicode`, from any request body whose rejected value contains an unpaired Unicode surrogate, such as `"\ud800"`. Nothing changes. For example, sending `{"ids": ["a"]}` returns:
 
 ```json
