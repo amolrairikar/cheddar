@@ -94,7 +94,7 @@ def test_identical_details_from_different_emails_both_stored(conn):
 
 def test_missing_source_email_id_rejected(conn):
     with pytest.raises(sqlite3.IntegrityError):
-        db.save_transaction(conn, tx(), None)
+        db.save_transaction(conn, tx(), None)  # ty: ignore[invalid-argument-type]
 
 
 def test_positions_saved_without_balance(conn):
@@ -148,7 +148,7 @@ def test_failed_save_rolls_back(tmp_path):
         with pytest.raises(sqlite3.IntegrityError), c:
             db.save_transaction(c, tx(), "<a@x>")
             db.save_transaction(c, tx(), "<b@x>")
-            db.save_transaction(c, tx(), None)
+            db.save_transaction(c, tx(), None)  # ty: ignore[invalid-argument-type]
         assert rows(c, "SELECT count(*) FROM transactions") == [(0,)]
 
 
@@ -277,21 +277,27 @@ def ids(conn, **filters):
     return [t["id"] for t in db.list_transactions(conn, False, **filters)]
 
 
+def updated(conn, transaction_id, changes):
+    item = db.update_transaction(conn, transaction_id, changes)
+    assert item is not None
+    return item
+
+
 def test_update_set_and_revert(conn):
     seed(conn, 1)
-    item = db.update_transaction(conn, 1, {"merchant": "New", "amount": "0.10"})
+    item = updated(conn, 1, {"merchant": "New", "amount": "0.10"})
     assert (item["merchant"], item["amount"]) == ("New", "0.10")
     assert (item["original_merchant"], item["original_amount"]) == ("M0", "-23.45")
-    item = db.update_transaction(conn, 1, {"merchant": None, "amount": None})
+    item = updated(conn, 1, {"merchant": None, "amount": None})
     assert (item["merchant"], item["amount"]) == ("M0", "-23.45")
 
 
 def test_update_tags_only_touches_that_transaction(conn):
     seed(conn, 2)
     db.update_transaction(conn, 2, {"tags": ["keep"]})
-    assert db.update_transaction(conn, 1, {"tags": ["b", "a", "b"]})["tags"] == ["a", "b"]
-    assert db.update_transaction(conn, 1, {})["tags"] == ["a", "b"]
-    assert db.update_transaction(conn, 1, {"tags": []})["tags"] == []
+    assert updated(conn, 1, {"tags": ["b", "a", "b"]})["tags"] == ["a", "b"]
+    assert updated(conn, 1, {})["tags"] == ["a", "b"]
+    assert updated(conn, 1, {"tags": []})["tags"] == []
     assert rows(conn, "SELECT * FROM transaction_tags") == [(2, "keep")]
 
 

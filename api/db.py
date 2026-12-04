@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
+from typing import cast
 
 from email_parser.parsing.models import PositionSummary, Transaction
 
@@ -180,7 +181,7 @@ def update_transaction(
         conn.execute("DELETE FROM transaction_tags WHERE transaction_id = ?", (transaction_id,))
         conn.executemany(
             "INSERT INTO transaction_tags (transaction_id, tag) VALUES (?, ?)",
-            [(transaction_id, tag) for tag in dict.fromkeys(changes["tags"])],
+            [(transaction_id, tag) for tag in dict.fromkeys(cast("Iterable[str]", changes["tags"]))],
         )
     [item] = _select_transactions(conn, ["id = ?"], [transaction_id])
     return item

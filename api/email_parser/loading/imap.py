@@ -12,7 +12,7 @@ from datetime import UTC
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
-from typing import Self
+from typing import Self, cast
 
 from email_parser.parsing import Email
 
@@ -37,7 +37,7 @@ def _body(msg: EmailMessage, kind: str) -> str:
     try:
         return part.get_content()
     except (LookupError, ValueError):
-        payload = part.get_payload(decode=True) or b""
+        payload = cast("bytes", part.get_payload(decode=True) or b"")
         return payload.decode("utf-8", errors="replace")
 
 
@@ -109,6 +109,7 @@ class ImapLoader:
         the next command, so the connection must never be reused.
         """
         conn, self._conn = self._conn, None
+        assert conn is not None  # only called while connected
         try:
             conn.shutdown()
         except OSError:
@@ -179,7 +180,7 @@ class ImapLoader:
         conn, folder = self._conn, self.config.folder
         uidvalidity = self._select_pending(conn, readonly=True)
         try:
-            status, data = conn.uid("SEARCH", None, "ALL")
+            status, data = conn.uid("SEARCH", None, "ALL")  # ty: ignore[invalid-argument-type]  # imaplib accepts a None charset
         except (imaplib.IMAP4.error, OSError) as exc:
             raise LoaderError(f"search failed in folder {folder!r}") from exc
         if status != "OK":
