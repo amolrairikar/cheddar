@@ -33,6 +33,11 @@ PROBE_ROUTE = (
 UI_MARKER = "HOT_RELOAD_MARKER"
 
 
+PROBE_UI_FILE = (
+    f"grep -c {UI_MARKER} /ui/src/App.tsx; stat -c '%i %s %y' /ui/src/App.tsx; "
+    "ps -o pid,args | grep -i vite | grep -v grep")
+
+
 def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -85,7 +90,21 @@ class Stack:
             except OSError:
                 pass
             time.sleep(1)
-        raise AssertionError(f"timed out waiting for {path} on port {port}; last: {last}")
+        raise AssertionError(
+            f"timed out waiting for {path} on port {port}; last: {last}\n{self.diagnostics()}")
+
+    def diagnostics(self, *probes):
+        """Container logs plus optional ``(service, shell command)`` probes, for failure messages.
+
+        CI gives no other view into the containers, so a timed-out wait reports them.
+        """
+        sections = [("compose ps", self.compose("ps", "-a", check=False)),
+                    ("compose logs --tail 200", self.compose(
+                        "logs", "--no-color", "--tail", "200", check=False))]
+        for service, command in probes:
+            sections.append((f"{service}: {command}", self.compose(
+                "exec", "-T", service, "sh", "-c", f"{command} 2>&1", check=False)))
+        return "\n".join(f"--- {title} ---\n{body}" for title, body in sections)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -270,5 +289,9 @@ def test_ui_change_is_picked_up_without_rebuild(dev_stack):
     with modified(ROOT / "ui" / "src" / "App.tsx", f"\nexport const hotReloadMarker = '{UI_MARKER}'\n"):
         dev_stack.wait_for(
             dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER in body)
-    dev_stack.wait_for(
-        dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER not in body)
+    try:
+        dev_stack.wait_for(
+            dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER not in body)
+    except AssertionError as exc:
+        # Was the revert visible inside the container (bind mount) or did Vite just not reload?
+        raise AssertionError(f"{exc}\n{dev_stack.diagnostics(('ui', PROBE_UI_FILE))}") from exc
