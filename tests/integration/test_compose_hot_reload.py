@@ -93,6 +93,21 @@ class Stack:
         raise AssertionError(
             f"timed out waiting for {path} on port {port}; last: {last}\n{self.diagnostics()}")
 
+    def hmr_updates(self, path):
+        """How many times the Vite dev server has logged an HMR update for ``path``."""
+        return self.compose("logs", "--no-color", "ui", check=False).count(f"hmr update {path}")
+
+    def wait_for_hmr_updates(self, path, count, timeout=60):
+        """Wait until Vite's watcher has seen ``count`` changes to ``path`` (not just served the file)."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.hmr_updates(path) >= count:
+                return
+            time.sleep(1)
+        raise AssertionError(
+            f"timed out waiting for {count} HMR updates of {path}; saw {self.hmr_updates(path)}\n"
+            f"{self.diagnostics(('ui', PROBE_UI_FILE))}")
+
     def diagnostics(self, *probes):
         """Container logs plus optional ``(service, shell command)`` probes, for failure messages.
 
@@ -285,13 +300,16 @@ def test_api_change_is_picked_up_without_rebuild(dev_stack):
 
 
 def test_ui_change_is_picked_up_without_rebuild(dev_stack):
-    assert UI_MARKER not in dev_stack.get(dev_stack.ui_port, "/src/App.tsx")[1]
+    path = "/src/App.tsx"
+    assert UI_MARKER not in dev_stack.get(dev_stack.ui_port, path)[1]
+    updates = dev_stack.hmr_updates(path)
     with modified(ROOT / "ui" / "src" / "App.tsx", f"\nexport const hotReloadMarker = '{UI_MARKER}'\n"):
         dev_stack.wait_for(
-            dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER in body)
-    try:
-        dev_stack.wait_for(
-            dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER not in body)
-    except AssertionError as exc:
-        # Was the revert visible inside the container (bind mount) or did Vite just not reload?
-        raise AssertionError(f"{exc}\n{dev_stack.diagnostics(('ui', PROBE_UI_FILE))}") from exc
+            dev_stack.ui_port, path, lambda _status, body, _h: UI_MARKER in body)
+        # Vite re-reads a file it has no cached transform for, so the marker alone does not show
+        # that its watcher noticed. Restoring before it has can leave a stale module served
+        # forever, because the two writes can merge into one event (seen on Linux CI runners).
+        dev_stack.wait_for_hmr_updates(path, updates + 1)
+    dev_stack.wait_for_hmr_updates(path, updates + 2)
+    dev_stack.wait_for(
+        dev_stack.ui_port, path, lambda _status, body, _h: UI_MARKER not in body)
