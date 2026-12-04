@@ -11,11 +11,13 @@ __pycache__/
 # Local SQLite databases
 *.db
 
-# Local secrets and API runtime files
+# Local secrets
 .env
-.api.pid
-.api.log
 
 # Raw emails and unredacted test case drafts
 *.eml
 *.toml.draft
+
+# UI build artifacts
+ui/node_modules/
+ui/dist/

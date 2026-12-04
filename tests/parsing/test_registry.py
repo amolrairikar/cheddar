@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 from email_parser.parsing import (
     Email,
@@ -28,7 +30,7 @@ def test_new_institution_needs_no_core_changes(make_email):
         sender_hints = ("fakebank",)
 
         def parse(self, email: Email):
-            return Transaction("shop", 1, "Fake 0000", email.date) if "shop" in email.subject else None
+            return Transaction("shop", Decimal(1), "Fake 0000", email.date) if "shop" in email.subject else None
 
     assert registry.parse(make_email("alerts@fakebank.com", "shop")).account == "Fake 0000"
     with pytest.raises(ParseError, match="no fakebank parser"):

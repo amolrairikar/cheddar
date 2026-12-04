@@ -1,0 +1,34 @@
+# Development override: docker compose picks this file up automatically.
+# It mounts ./api into the container and runs uvicorn with --reload, so edits
+# to the API code take effect without rebuilding the image. The UI runs the Vite
+# dev server with hot module reload (on the same host port as the production UI).
+# For a production-like run without it: docker compose -f docker-compose.yml up -d
+services:
+  api:
+    command:
+      - /app/.venv/bin/uvicorn
+      - main:app
+      - --app-dir
+      - api
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --reload
+      - --reload-dir
+      - api
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./api:/app/api:ro
+
+  ui:
+    build:
+      context: ui
+      target: dev
+    ports: !override
+      - "127.0.0.1:${CHEDDAR_UI_PORT:-3000}:5173"
+    volumes:
+      - ./ui:/ui
+      # Keep the image's installed dependencies instead of the host's.
+      - /ui/node_modules

@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 
 import db
 from fastapi import APIRouter, HTTPException, Path, Query
+from logging_config import get_logger
 from pydantic import BeforeValidator, StringConstraints
 from schemas import (
     DeleteRequest,
@@ -20,6 +21,7 @@ from schemas import (
 )
 
 router = APIRouter()
+logger = get_logger("transactions")
 
 
 def _require_date_format(value: str) -> str:
@@ -48,6 +50,7 @@ def list_transactions(
     transaction_type: TypeFilter = None,
 ) -> TransactionListResponse:
     if start_date and end_date and start_date > end_date:
+        logger.warning("list transactions rejected: start_date is after end_date")
         raise HTTPException(status_code=422, detail="start_date must not be after end_date")
     try:
         with closing(db.connect(db.db_path())) as conn:
@@ -56,8 +59,10 @@ def list_transactions(
                 categories=category, accounts=account, tags=tag,
                 transaction_types=transaction_type)
     except (sqlite3.Error, OSError) as exc:
+        logger.exception("could not read transactions from the database")
         raise HTTPException(
             status_code=500, detail="could not read transactions from the database") from exc
+    logger.info("listed %d transactions", len(items))
     return TransactionListResponse(transactions=items)
 
 
@@ -65,14 +70,18 @@ def list_transactions(
 def update_transaction(
     transaction_id: TransactionId, update: TransactionUpdate
 ) -> TransactionItem:
+    changes = update.changes()
     try:
         with closing(db.connect(db.db_path())) as conn, conn:
-            item = db.update_transaction(conn, transaction_id, update.changes())
+            item = db.update_transaction(conn, transaction_id, changes)
     except (sqlite3.Error, OSError) as exc:
+        logger.exception("could not update transaction %d in the database", transaction_id)
         raise HTTPException(
             status_code=500, detail="could not update the transaction in the database") from exc
     if item is None:
+        logger.warning("update rejected: transaction %d not found", transaction_id)
         raise HTTPException(status_code=404, detail="transaction not found")
+    logger.info("updated transaction %d (fields: %s)", transaction_id, ", ".join(changes))
     return TransactionItem(**item)
 
 
@@ -82,7 +91,9 @@ def delete_transactions(request: DeleteRequest) -> DeleteResponse:
         with closing(db.connect(db.db_path())) as conn, conn:
             deleted = db.soft_delete_transactions(conn, request.ids)
     except (sqlite3.Error, OSError) as exc:
+        logger.exception("could not delete transactions from the database")
         raise HTTPException(
             status_code=500, detail="could not delete transactions from the database") from exc
     not_found = [i for i in dict.fromkeys(request.ids) if i not in deleted]
+    logger.info("deleted %d transactions (%d not found)", len(deleted), len(not_found))
     return DeleteResponse(deleted=deleted, not_found=not_found)

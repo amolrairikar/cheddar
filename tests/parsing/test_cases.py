@@ -1,6 +1,7 @@
 """Run every case in tests/parsing/cases. Adding a .toml file adds a test."""
 
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from case_files import CASES, case_email, read_case
@@ -15,17 +16,17 @@ from email_parser.parsing import (
 PATHS = sorted(CASES.rglob("*.toml"))
 
 
-def expected_result(expected, date):
+def expected_result(expected: dict[str, Any], date):
     if "positions" not in expected:
-        fields = dict(expected, amount=Decimal(expected["amount"]))
+        fields: dict[str, Any] = dict(expected, amount=Decimal(expected["amount"]))
         return Transaction(timestamp=date, **fields)
 
-    def position(row):
+    def position(row: dict[str, Any]):
         numbers = {key: Decimal(row[key]) for key in ("quantity", "price", "value")}
-        return InvestmentPosition(account=expected["account"], snapshot_date=date,
-                                  **dict(row, **numbers))
+        merged: dict[str, Any] = {**row, **numbers}
+        return InvestmentPosition(account=expected["account"], snapshot_date=date, **merged)
 
-    fields = dict(expected, balance=Decimal(expected["balance"]),
+    fields: dict[str, Any] = dict(expected, balance=Decimal(expected["balance"]),
                   positions=tuple(position(row) for row in expected["positions"]))
     return PositionSummary(snapshot_date=date, **fields)
 

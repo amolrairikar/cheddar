@@ -10,7 +10,7 @@ requires-python = ">=3.14"
 dependencies = ["fastapi>=0.115", "uvicorn>=0.32"]
 
 [project.optional-dependencies]
-dev = ["httpx2", "pytest>=8", "pytest-cov>=5", "ruff>=0.8"]
+dev = ["httpx2", "pytest>=8", "pytest-cov>=5", "ruff>=0.8", "ty"]
 
 [tool.setuptools.packages.find]
 where = ["api"]
@@ -19,6 +19,9 @@ where = ["api"]
 testpaths = ["tests"]
 pythonpath = ["api", "scripts", "tests/loading"]
 filterwarnings = ["error"]
+# Integration tests build and run real containers; run them with `pytest -m integration`.
+markers = ["integration: builds and runs Docker containers (excluded by default)"]
+addopts = "-m 'not integration'"
 
 [tool.coverage.run]
 branch = true
@@ -28,3 +31,10 @@ source = ["api"]
 # With branch coverage on, 100% total requires every line AND every branch covered.
 fail_under = 100
 show_missing = true
+
+[tool.ty.environment]
+# Mirror pytest's pythonpath so imports resolve the same way in tests.
+extra-paths = ["api", "scripts", "tests/loading"]
+
+[tool.ty.src]
+include = ["api", "scripts", "tests"]
