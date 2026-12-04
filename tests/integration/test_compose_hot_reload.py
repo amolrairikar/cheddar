@@ -7,6 +7,7 @@ production-like stack, then a switch to the dev override, then the reload checks
 """
 
 import contextlib
+import json
 import os
 import shutil
 import socket
@@ -28,7 +29,8 @@ PROBE_ROUTE = (
     "def _hot_reload_probe() -> dict[str, str]:\n"
     "    return {'probe': 'ok'}\n"
 )
-UI_MARKER = "// HOT_RELOAD_MARKER"
+# Not a comment: Vite strips comments when it transforms the module.
+UI_MARKER = "HOT_RELOAD_MARKER"
 
 
 def free_port():
@@ -129,6 +131,34 @@ def dev_stack(prod_stack):
     return stack
 
 
+SEED_TRANSACTION = (
+    "import sqlite3; conn = sqlite3.connect('/data/cheddar.db'); "
+    "conn.execute(\"INSERT OR IGNORE INTO transactions (source_email_id, original_merchant, "
+    "original_amount, account, transaction_timestamp) VALUES "
+    "('integration-seed', 'Persistence Cafe', '4.20', 'Checking', '2026-01-02T03:04:05')\"); "
+    "conn.commit()")
+
+
+def merchants(stack):
+    status, body, _ = stack.get(stack.api_port, "/transactions")
+    assert status == 200
+    return [t["merchant"] for t in json.loads(body)["transactions"]]
+
+
+def seed_transaction(stack):
+    """Insert a row as the container's own (non-root) user, once the API made the schema."""
+    merchants(stack)  # the API creates the database file and tables on first use
+    stack.compose("exec", "-T", "api", "python", "-c", SEED_TRANSACTION,
+                  files=["docker-compose.yml"])
+    assert "Persistence Cafe" in merchants(stack)
+
+
+def inspect(container, fmt):
+    return subprocess.run(
+        ["docker", "inspect", "-f", fmt, container],
+        capture_output=True, text=True, check=True).stdout.strip()
+
+
 @contextlib.contextmanager
 def modified(path, suffix):
     """Append to a repo file for the duration of the block, then restore it exactly."""
@@ -159,6 +189,49 @@ def test_production_like_api_has_no_reloader_or_source_mount(prod_stack):
     mounts = prod_stack.compose(
         "exec", "-T", "api", "cat", "/proc/mounts", files=["docker-compose.yml"])
     assert "/app/api" not in mounts
+
+
+def test_production_like_api_becomes_healthy_and_ui_waits_for_it(prod_stack):
+    assert inspect(prod_stack.container_id("api"), "{{.State.Health.Status}}") == "healthy"
+    config = json.loads(prod_stack.compose("config", "--format", "json", files=["docker-compose.yml"]))
+    assert config["services"]["ui"]["depends_on"]["api"]["condition"] == "service_healthy"
+
+
+def test_production_like_database_is_created_and_writable_by_non_root_user(prod_stack):
+    exec_api = lambda *cmd: prod_stack.compose(
+        "exec", "-T", "api", *cmd, files=["docker-compose.yml"])
+    assert exec_api("id", "-u").strip() != "0"
+    seed_transaction(prod_stack)
+    assert exec_api("test", "-f", "/data/cheddar.db") == ""
+    assert exec_api("stat", "-c", "%U", "/data/cheddar.db").strip() == "cheddar"
+
+
+def test_production_like_data_survives_restart_and_recreate(prod_stack):
+    assert "Persistence Cafe" in merchants(prod_stack)
+    prod_stack.compose("restart", "api", files=["docker-compose.yml"])
+    prod_stack.wait_for(prod_stack.api_port, "/health", lambda status, *_: status == 200)
+    assert "Persistence Cafe" in merchants(prod_stack)
+    # `down` without -v removes the containers but keeps the named volume.
+    prod_stack.compose("down", files=["docker-compose.yml"])
+    prod_stack.up(files=["docker-compose.yml"])
+    prod_stack.wait_for(prod_stack.api_port, "/health", lambda status, *_: status == 200)
+    assert "Persistence Cafe" in merchants(prod_stack)
+
+
+def test_production_like_api_restarts_after_crash_and_keeps_data(prod_stack):
+    container = prod_stack.container_id("api")
+    started = inspect(container, "{{.State.StartedAt}}")
+    # `docker kill` counts as a manual stop, which the restart policy ignores; ending the
+    # server process from inside is what a crash looks like to Docker.
+    prod_stack.compose("exec", "-T", "api", "python", "-c",
+        "import os, signal; os.kill(1, signal.SIGTERM)", files=["docker-compose.yml"])
+    deadline = time.monotonic() + 60
+    while inspect(container, "{{.State.StartedAt}}") == started:
+        assert time.monotonic() < deadline, "API container was not restarted after being killed"
+        time.sleep(1)
+    prod_stack.wait_for(prod_stack.api_port, "/health", lambda status, *_: status == 200)
+    assert prod_stack.container_id("api") == container
+    assert "Persistence Cafe" in merchants(prod_stack)
 
 
 # --- switching a running stack to the dev override ------------------------------
@@ -194,7 +267,7 @@ def test_api_change_is_picked_up_without_rebuild(dev_stack):
 
 def test_ui_change_is_picked_up_without_rebuild(dev_stack):
     assert UI_MARKER not in dev_stack.get(dev_stack.ui_port, "/src/App.tsx")[1]
-    with modified(ROOT / "ui" / "src" / "App.tsx", f"\n{UI_MARKER}\n"):
+    with modified(ROOT / "ui" / "src" / "App.tsx", f"\nexport const hotReloadMarker = '{UI_MARKER}'\n"):
         dev_stack.wait_for(
             dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER in body)
     dev_stack.wait_for(
