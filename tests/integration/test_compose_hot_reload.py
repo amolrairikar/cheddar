@@ -1,0 +1,201 @@
+"""Integration tests for the Compose dev override (hot reload) and the
+production-like configuration. They build and run real containers, so they are
+excluded from the default test run; run them with ``pytest -m integration``.
+
+The tests share one Compose project and run in definition order: first the
+production-like stack, then a switch to the dev override, then the reload checks.
+"""
+
+import contextlib
+import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[2]
+DUMMY_ENV = "CHEDDAR_IMAP_USER=ci@example.com\nCHEDDAR_IMAP_PASSWORD=not-a-real-password\n"
+PROBE_ROUTE = (
+    "\n\n@app.get('/_hot_reload_probe')\n"
+    "def _hot_reload_probe() -> dict[str, str]:\n"
+    "    return {'probe': 'ok'}\n"
+)
+UI_MARKER = "// HOT_RELOAD_MARKER"
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class Stack:
+    def __init__(self):
+        self.project = f"cheddar-it-{uuid.uuid4().hex[:8]}"
+        self.api_port, self.ui_port = free_port(), free_port()
+        self.env = {
+            **os.environ,
+            "CHEDDAR_API_PORT": str(self.api_port),
+            "CHEDDAR_UI_PORT": str(self.ui_port),
+        }
+
+    def compose(self, *args, files=(), check=True):
+        cmd = ["docker", "compose", "-p", self.project]
+        for f in files:
+            cmd += ["-f", f]
+        result = subprocess.run(
+            [*cmd, *args], cwd=ROOT, env=self.env, capture_output=True, text=True,
+            timeout=900, check=False)
+        if check and result.returncode:
+            raise AssertionError(f"{' '.join(cmd + list(args))} failed:\n{result.stdout}{result.stderr}")
+        return result.stdout
+
+    def up(self, files=()):
+        self.compose("up", "-d", "--build", "--wait", files=files)
+
+    def container_id(self, service):
+        return self.compose("ps", "-q", service).strip()
+
+    def get(self, port, path):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as r:
+                return r.status, r.read().decode(), r.headers
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return exc.code, exc.read().decode(), exc.headers
+
+    def wait_for(self, port, path, predicate, timeout=60):
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            try:
+                last = self.get(port, path)
+                if predicate(*last):
+                    return last
+            except OSError:
+                pass
+            time.sleep(1)
+        raise AssertionError(f"timed out waiting for {path} on port {port}; last: {last}")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def docker_available():
+    if shutil.which("docker") is None or subprocess.run(
+            ["docker", "compose", "version"], capture_output=True, check=False).returncode:
+        pytest.skip("docker compose is not available")
+
+
+@pytest.fixture(scope="module")
+def stack():
+    env_file = ROOT / ".env"
+    created_env = not env_file.exists()
+    if created_env:
+        env_file.write_text(DUMMY_ENV)
+    stack = Stack()
+    try:
+        yield stack
+    finally:
+        stack.compose("down", "-v", "--remove-orphans", check=False)
+        if created_env:
+            env_file.unlink()
+
+
+@pytest.fixture(scope="module")
+def prod_stack(stack):
+    stack.up(files=["docker-compose.yml"])
+    stack.wait_for(stack.api_port, "/health", lambda status, *_: status == 200)
+    return stack
+
+
+@pytest.fixture(scope="module")
+def dev_stack(prod_stack):
+    """The production-like stack switched to the dev override with `up -d --build`."""
+    stack = prod_stack
+    stack.before = {s: stack.container_id(s) for s in ("api", "ui")}
+    stack.compose(
+        "exec", "-T", "api", "sh", "-c", "echo kept > /data/integration-marker",
+        files=["docker-compose.yml"])
+    stack.up()
+    stack.wait_for(stack.api_port, "/health", lambda status, *_: status == 200)
+    stack.wait_for(stack.ui_port, "/src/App.tsx", lambda status, *_: status == 200)
+    return stack
+
+
+@contextlib.contextmanager
+def modified(path, suffix):
+    """Append to a repo file for the duration of the block, then restore it exactly."""
+    original = path.read_bytes()
+    path.write_bytes(original + suffix.encode())
+    try:
+        yield
+    finally:
+        path.write_bytes(original)
+
+
+# --- production-like configuration (docker-compose.yml alone) -------------------
+
+
+def test_production_like_serves_static_ui(prod_stack):
+    status, body, headers = prod_stack.get(prod_stack.ui_port, "/")
+    assert status == 200
+    assert "nginx" in headers["Server"]
+    assert "/assets/" in body
+    assert prod_stack.get(prod_stack.ui_port, "/src/App.tsx")[0] == 404
+
+
+def test_production_like_api_has_no_reloader_or_source_mount(prod_stack):
+    cmdline = prod_stack.compose(
+        "exec", "-T", "api", "cat", "/proc/1/cmdline", files=["docker-compose.yml"])
+    assert "uvicorn" in cmdline
+    assert "--reload" not in cmdline
+    mounts = prod_stack.compose(
+        "exec", "-T", "api", "cat", "/proc/mounts", files=["docker-compose.yml"])
+    assert "/app/api" not in mounts
+
+
+# --- switching a running stack to the dev override ------------------------------
+
+
+def test_switch_recreates_containers_and_keeps_volume(dev_stack):
+    after = {s: dev_stack.container_id(s) for s in ("api", "ui")}
+    assert after["api"] != dev_stack.before["api"]
+    assert after["ui"] != dev_stack.before["ui"]
+    marker = dev_stack.compose("exec", "-T", "api", "cat", "/data/integration-marker")
+    assert marker.strip() == "kept"
+
+
+def test_dev_mode_keeps_ports_on_loopback(dev_stack):
+    api = dev_stack.compose("port", "api", "8000").strip()
+    ui = dev_stack.compose("port", "ui", "5173").strip()
+    assert api == f"127.0.0.1:{dev_stack.api_port}"
+    assert ui == f"127.0.0.1:{dev_stack.ui_port}"
+
+
+# --- hot reload in dev mode -----------------------------------------------------
+
+
+def test_api_change_is_picked_up_without_rebuild(dev_stack):
+    assert dev_stack.get(dev_stack.api_port, "/_hot_reload_probe")[0] == 404
+    with modified(ROOT / "api" / "main.py", PROBE_ROUTE):
+        _status, body, _ = dev_stack.wait_for(
+            dev_stack.api_port, "/_hot_reload_probe", lambda status, *_: status == 200)
+        assert '"probe":"ok"' in body.replace(" ", "")
+    dev_stack.wait_for(
+        dev_stack.api_port, "/_hot_reload_probe", lambda status, *_: status == 404)
+
+
+def test_ui_change_is_picked_up_without_rebuild(dev_stack):
+    assert UI_MARKER not in dev_stack.get(dev_stack.ui_port, "/src/App.tsx")[1]
+    with modified(ROOT / "ui" / "src" / "App.tsx", f"\n{UI_MARKER}\n"):
+        dev_stack.wait_for(
+            dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER in body)
+    dev_stack.wait_for(
+        dev_stack.ui_port, "/src/App.tsx", lambda _status, body, _h: UI_MARKER not in body)

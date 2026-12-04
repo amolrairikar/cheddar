@@ -19,6 +19,9 @@ where = ["api"]
 testpaths = ["tests"]
 pythonpath = ["api", "scripts", "tests/loading"]
 filterwarnings = ["error"]
+# Integration tests build and run real containers; run them with `pytest -m integration`.
+markers = ["integration: builds and runs Docker containers (excluded by default)"]
+addopts = "-m 'not integration'"
 
 [tool.coverage.run]
 branch = true

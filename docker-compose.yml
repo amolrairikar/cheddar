@@ -1,0 +1,31 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    env_file: .env
+    environment:
+      CHEDDAR_DB_PATH: /data/cheddar.db
+    volumes:
+      - cheddar-data:/data
+    ports:
+      - "127.0.0.1:${CHEDDAR_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: ui
+    ports:
+      - "127.0.0.1:${CHEDDAR_UI_PORT:-3000}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  cheddar-data:

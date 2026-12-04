@@ -20,8 +20,12 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from logging_config import configure_logging, get_logger
 from routers import positions, transactions
 from schemas import HealthResponse, RefreshResponse
+
+configure_logging()
+logger = get_logger("main")
 
 app = FastAPI(title="cheddar")
 app.include_router(transactions.router)
@@ -53,6 +57,7 @@ def _persist(loaded: LoadResult) -> None:
                 else:
                     db.save_transaction(conn, entry.result, entry.message_id)
     except (sqlite3.Error, OSError) as exc:
+        logger.exception("could not save results to the database")
         raise HTTPException(
             status_code=500, detail="could not save results to the database") from exc
 
@@ -65,20 +70,33 @@ def health() -> HealthResponse:
 @app.post("/refresh")
 def refresh() -> RefreshResponse:
     if not _refresh_lock.acquire(blocking=False):
+        logger.warning("refresh rejected: another refresh is in progress")
         raise HTTPException(status_code=409, detail="a refresh is already in progress")
     try:
+        logger.info("refresh started")
         with ImapLoader(ImapConfig.from_env()) as loader:
             loaded = load_and_parse(loader)
+            logger.info(
+                "emails loaded: %d parsed, %d failed", len(loaded.parsed), len(loaded.failed))
             _persist(loaded)
+            logger.info("persisted %d parsed results", len(loaded.parsed))
             cfg = loader.config
-            loader.move([e.uid for e in loaded.parsed], cfg.processed_folder)
+            processed = [e.uid for e in loaded.parsed]
+            failed = [e.uid for e in loaded.failed if e.downloaded]
+            loader.move(processed, cfg.processed_folder)
             # Emails that were not downloaded stay pending for the next refresh.
-            loader.move([e.uid for e in loaded.failed if e.downloaded], cfg.failed_folder)
+            loader.move(failed, cfg.failed_folder)
+            logger.info(
+                "moved %d emails to %s and %d to %s",
+                len(processed), cfg.processed_folder, len(failed), cfg.failed_folder)
     except LoaderConfigError as exc:
+        logger.exception("refresh failed: mail loader is misconfigured")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except LoaderError as exc:
+        logger.exception("refresh failed: mail loader error")
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     finally:
         _refresh_lock.release()
+    logger.info("refresh finished")
     return RefreshResponse.from_load_result(loaded)
 
