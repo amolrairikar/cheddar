@@ -68,9 +68,10 @@ def test_connect_fails_for_unwritable_path(tmp_path):
 
 def test_transaction_mapping_and_empty_fields(conn):
     db.save_transaction(conn, tx(), "<abc@mail.example.com>")
-    assert rows(conn, "SELECT source_email_id, original_merchant, original_amount, account,"
-                      " transaction_timestamp, category, transaction_type FROM transactions") == [
-        ("<abc@mail.example.com>", "Trader Joe's", "-23.45", "Chase 1234",
+    assert rows(conn, "SELECT source_email_id, original_merchant, original_amount,"
+                      " original_account_name, friendly_account_name, transaction_timestamp,"
+                      " category, transaction_type FROM transactions") == [
+        ("<abc@mail.example.com>", "Trader Joe's", "-23.45", "Chase 1234", None,
          "2026-10-29T22:01:51+00:00", None, None)]
     assert rows(conn, "SELECT count(*) FROM transaction_tags") == [(0,)]
 
@@ -190,6 +191,21 @@ def test_older_database_is_upgraded_in_place(tmp_path):
             ("<1@x>", None), ("<2@x>", None)]
     with closing(db.connect(path)) as c:
         assert rows(c, "SELECT count(*) FROM transactions") == [(2,)]
+
+
+def test_older_database_account_column_is_renamed(tmp_path):
+    path = str(tmp_path / "old.db")
+    with closing(sqlite3.connect(path)) as old, old:
+        old.executescript(OLD_SCHEMA)
+        old.execute(
+            "INSERT INTO transactions (source_email_id, original_merchant, original_amount,"
+            " account, transaction_timestamp) VALUES ('<1@x>', 'M', '1.00', 'Chase 1234', 'T')")
+    for _ in range(2):
+        with closing(db.connect(path)) as c:
+            columns = [r[1] for r in rows(c, "PRAGMA table_info(transactions)")]
+            assert "account" not in columns
+            assert rows(c, "SELECT original_account_name, friendly_account_name"
+                           " FROM transactions") == [("Chase 1234", None)]
 
 
 def test_new_transaction_is_active(conn):
@@ -312,8 +328,9 @@ def test_update_missing_or_deleted_returns_none(conn):
 
 def test_update_rejects_protected_columns(conn):
     seed(conn, 1)
-    with pytest.raises(ValueError, match="account"):
-        db.update_transaction(conn, 1, {"account": "Other"})
+    for column in ("account", "original_account_name", "friendly_account_name"):
+        with pytest.raises(ValueError, match="account"):
+            db.update_transaction(conn, 1, {column: "Other"})
 
 
 def test_resaving_same_email_keeps_edits(conn):
@@ -341,7 +358,7 @@ def test_filter_text_ignores_case_beyond_ascii_and_is_literal(conn):
     db.update_transaction(conn, 1, {"category": "Straße", "tags": ["Été"]})
     assert ids(conn, merchants=["café"]) == [1]
     assert ids(conn, merchants=["%_"]) == [1]
-    assert ids(conn, accounts=["épargne"]) == [1]
+    assert ids(conn, original_account_names=["épargne"]) == [1]
     assert ids(conn, categories=["STRASSE"]) == [1]  # NULL category never matches
     assert ids(conn, tags=["été"]) == [1]
     assert ids(conn, merchants=["' OR 1=1 --"]) == []

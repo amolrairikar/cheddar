@@ -518,6 +518,14 @@ def stored(client, **params):
     return client.get("/transactions", params=params).json()["transactions"]
 
 
+def test_list_account_names(client, database):
+    seed_transactions(database, 1)
+    [item] = client.get("/transactions").json()["transactions"]
+    assert item["original_account_name"] == "Chase 1234"
+    assert item["friendly_account_name"] is None
+    assert "account" not in item
+
+
 def test_list_unedited_merchant_and_amount(client, database):
     seed_transactions(database, 1)
     [item] = stored(client)
@@ -580,7 +588,7 @@ def test_update_empty_object_changes_nothing(client, database):
 
 @pytest.mark.parametrize("field", [
     "id", "original_merchant", "original_amount", "transaction_timestamp", "account",
-    "deleted_at", "source_email_id", "unknown",
+    "original_account_name", "friendly_account_name", "deleted_at", "source_email_id", "unknown",
 ])
 def test_update_protected_or_unknown_field_is_422(client, database, field):
     seed_transactions(database, 1)
@@ -696,8 +704,8 @@ def test_list_filters(client, database):
     assert listed_ids(client, merchant="%") == []
     assert listed_ids(client, category="travel") == [1]
     assert listed_ids(client, category=["travel", "food"]) == [1, 2]
-    assert listed_ids(client, account="chase 1234") == [1, 2, 3]
-    assert listed_ids(client, account="Chase") == []
+    assert listed_ids(client, original_account_name="chase 1234") == [1, 2, 3]
+    assert listed_ids(client, original_account_name="Chase") == []
     assert listed_ids(client, tag=["work", "shared"]) == [1, 2]
     assert listed_ids(client, transaction_type="Income") == [2]
     assert listed_ids(client, transaction_type=["Income", "Expense"]) == [1, 2]
@@ -717,8 +725,8 @@ def test_list_date_filters(client, database):
 def test_list_filters_with_deleted(client, database):
     seed_transactions(database)
     delete(client, {"ids": [2]})
-    assert listed_ids(client, deleted="true", account="Chase 1234") == [2]
-    assert listed_ids(client, account="Chase 1234") == [1, 3]
+    assert listed_ids(client, deleted="true", original_account_name="Chase 1234") == [2]
+    assert listed_ids(client, original_account_name="Chase 1234") == [1, 3]
 
 
 @pytest.mark.parametrize("params", [
@@ -726,7 +734,7 @@ def test_list_filters_with_deleted(client, database):
     {"start_date": "86400"}, {"end_date": "2026-10-29T00:00:00"},
     {"end_date": "2026-02-30"}, {"transaction_type": "Transfer"},
     {"transaction_type": "income"}, {"merchant": ""}, {"category": "  "},
-    {"account": ""}, {"tag": ["ok", ""]},
+    {"original_account_name": ""}, {"tag": ["ok", ""]},
 ])
 def test_list_invalid_filter_is_422(client, params):
     assert client.get("/transactions", params=params).status_code == 422
