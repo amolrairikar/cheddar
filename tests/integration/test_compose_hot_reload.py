@@ -168,7 +168,7 @@ def dev_stack(prod_stack):
 SEED_TRANSACTION = (
     "import sqlite3; conn = sqlite3.connect('/data/cheddar.db'); "
     "conn.execute(\"INSERT OR IGNORE INTO transactions (source_email_id, original_merchant, "
-    "original_amount, account, transaction_timestamp) VALUES "
+    "original_amount, original_account_name, transaction_timestamp) VALUES "
     "('integration-seed', 'Persistence Cafe', '4.20', 'Checking', '2026-01-02T03:04:05')\"); "
     "conn.commit()")
 

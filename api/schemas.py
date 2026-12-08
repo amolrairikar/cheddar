@@ -89,7 +89,8 @@ class TransactionItem(BaseModel):
     original_amount: str
     merchant: str
     amount: str
-    account: str
+    original_account_name: str
+    friendly_account_name: str | None
     transaction_timestamp: str
     category: str | None
     transaction_type: Literal["Income", "Expense"] | None

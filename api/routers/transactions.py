@@ -45,7 +45,7 @@ def list_transactions(
     end_date: DateFilter = None,
     merchant: TextFilter = None,
     category: TextFilter = None,
-    account: TextFilter = None,
+    original_account_name: TextFilter = None,
     tag: TextFilter = None,
     transaction_type: TypeFilter = None,
 ) -> TransactionListResponse:
@@ -56,7 +56,7 @@ def list_transactions(
         with closing(db.connect(db.db_path())) as conn:
             items = db.list_transactions(
                 conn, deleted, start_date=start_date, end_date=end_date, merchants=merchant,
-                categories=category, accounts=account, tags=tag,
+                categories=category, original_account_names=original_account_name, tags=tag,
                 transaction_types=transaction_type)
     except (sqlite3.Error, OSError) as exc:
         logger.exception("could not read transactions from the database")

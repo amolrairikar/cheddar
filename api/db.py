@@ -18,13 +18,14 @@ CREATE TABLE IF NOT EXISTS transactions (
     source_email_id TEXT NOT NULL UNIQUE,
     original_merchant TEXT NOT NULL,
     original_amount TEXT NOT NULL,
-    account TEXT NOT NULL,
+    original_account_name TEXT NOT NULL,
     transaction_timestamp TEXT NOT NULL,
     category TEXT,
     transaction_type TEXT CHECK (transaction_type IN ('Income', 'Expense')),
     deleted_at TEXT,
     merchant TEXT,
-    amount TEXT
+    amount TEXT,
+    friendly_account_name TEXT
 );
 
 CREATE TABLE IF NOT EXISTS transaction_tags (
@@ -85,7 +86,9 @@ def _casefold(value: str | None) -> str | None:
 def _upgrade(conn: sqlite3.Connection) -> None:
     """Add columns introduced after a database was first created."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(transactions)")}
-    for column in ("deleted_at", "merchant", "amount"):
+    if "account" in columns and "original_account_name" not in columns:
+        conn.execute("ALTER TABLE transactions RENAME COLUMN account TO original_account_name")
+    for column in ("deleted_at", "merchant", "amount", "friendly_account_name"):
         if column not in columns:
             conn.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
 
@@ -94,7 +97,7 @@ def save_transaction(conn: sqlite3.Connection, t: Transaction, source_email_id: 
     """Store a transaction; one already stored for the same email is left unchanged."""
     conn.execute(
         "INSERT INTO transactions (source_email_id, original_merchant, original_amount,"
-        " account, transaction_timestamp) VALUES (?, ?, ?, ?, ?)"
+        " original_account_name, transaction_timestamp) VALUES (?, ?, ?, ?, ?)"
         " ON CONFLICT (source_email_id) DO NOTHING",
         (source_email_id, t.merchant, str(t.amount), t.account, t.timestamp),
     )
@@ -195,7 +198,7 @@ def list_transactions(
     end_date: date | None = None,
     merchants: Sequence[str] | None = None,
     categories: Sequence[str] | None = None,
-    accounts: Sequence[str] | None = None,
+    original_account_names: Sequence[str] | None = None,
     tags: Sequence[str] | None = None,
     transaction_types: Sequence[str] | None = None,
 ) -> list[dict]:
@@ -222,7 +225,7 @@ def list_transactions(
     # instr rather than LIKE, so that % and _ are matched literally.
     any_of(f"instr(casefold({_MERCHANT}), casefold(?)) > 0", merchants)
     any_of("casefold(category) = casefold(?)", categories)
-    any_of("casefold(account) = casefold(?)", accounts)
+    any_of("casefold(original_account_name) = casefold(?)", original_account_names)
     any_of("EXISTS (SELECT 1 FROM transaction_tags WHERE transaction_id = transactions.id"
            " AND casefold(tag) = casefold(?))", tags)
     any_of("transaction_type = ?", transaction_types)
@@ -234,8 +237,9 @@ def _select_transactions(
 ) -> list[dict]:
     """Transactions meeting all ``conditions`` (SQL fragments, never client text)."""
     rows = conn.execute(
-        f"SELECT id, original_merchant, original_amount, {_MERCHANT}, {_AMOUNT}, account,"
-        " transaction_timestamp, category, transaction_type, deleted_at FROM transactions"
+        f"SELECT id, original_merchant, original_amount, {_MERCHANT}, {_AMOUNT},"
+        " original_account_name, friendly_account_name, transaction_timestamp, category,"
+        " transaction_type, deleted_at FROM transactions"
         f" WHERE {' AND '.join(conditions)} ORDER BY id",
         params,
     ).fetchall()
@@ -244,6 +248,7 @@ def _select_transactions(
         "SELECT transaction_id, tag FROM transaction_tags ORDER BY tag"
     ):
         tags.setdefault(transaction_id, []).append(tag)
-    keys = ("id", "original_merchant", "original_amount", "merchant", "amount", "account",
-            "transaction_timestamp", "category", "transaction_type", "deleted_at")
+    keys = ("id", "original_merchant", "original_amount", "merchant", "amount",
+            "original_account_name", "friendly_account_name", "transaction_timestamp",
+            "category", "transaction_type", "deleted_at")
     return [dict(zip(keys, row), tags=tags.get(row[0], [])) for row in rows]
