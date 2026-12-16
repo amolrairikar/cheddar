@@ -1,8 +1,10 @@
 """Error handling; supported email shapes are covered by the files in cases/."""
 
+from decimal import Decimal
+
 import pytest
 from conftest import cells
-from email_parser.parsing import ParseError, parse_email
+from email_parser.parsing import ParseError, Transaction, parse_email
 
 
 # Chase
@@ -65,6 +67,15 @@ def test_amex_unrelated_email_rejected(make_email):
 def test_capital_one_unrelated_email_rejected(make_email):
     with pytest.raises(ParseError, match="no capital_one parser"):
         parse_email(make_email("capitalone", plain="Hello"))
+
+
+def test_capital_one_wrapped_credit(make_email):
+    plain = ("Venture X Card...4950\nYour credit has posted\nHi there,\n"
+             "Corner\nCafe recently credited your account for $1,200.50 on Dec. 14, 2026.\n")
+    result = parse_email(make_email("capitalone", plain=plain))
+    assert isinstance(result, Transaction)
+    assert (result.merchant, result.amount, result.account) == (
+        "Corner Cafe", Decimal("1200.50"), "Venture X 4950")
 
 
 def test_venmo_unrelated_email_rejected(make_email):
