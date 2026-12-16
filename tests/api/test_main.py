@@ -820,3 +820,27 @@ def test_refresh_then_list_positions(client):
     refreshed = client.post("/refresh").json()["parsed"][0]["result"]["positions"]
     listed = client.get("/positions").json()["positions"]
     assert listed == sorted(refreshed, key=lambda p: p["ticker"])
+
+
+def test_cors_allows_loopback_origin():
+    client = TestClient(main.app)
+    response = client.get("/positions", headers={"Origin": "http://127.0.0.1:3000"})
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:3000"
+
+
+def test_cors_rejects_other_origin():
+    client = TestClient(main.app)
+    response = client.get("/positions", headers={"Origin": "https://example.com"})
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_preflight_does_not_allow_delete():
+    client = TestClient(main.app)
+    response = client.options(
+        "/positions",
+        headers={
+            "Origin": "http://127.0.0.1:3000",
+            "Access-Control-Request-Method": "DELETE",
+        },
+    )
+    assert "DELETE" not in response.headers.get("access-control-allow-methods", "")

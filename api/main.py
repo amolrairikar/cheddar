@@ -19,6 +19,7 @@ from email_parser.parsing import PositionSummary
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from logging_config import configure_logging, get_logger
 from routers import positions, transactions
@@ -28,6 +29,13 @@ configure_logging()
 logger = get_logger("main")
 
 app = FastAPI(title="cheddar")
+# The UI runs on its own loopback port, so the browser needs CORS to read the API.
+# Only safe methods and only loopback origins: the API has no authentication.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_methods=["GET", "HEAD", "OPTIONS"],
+)
 app.include_router(transactions.router)
 app.include_router(positions.router)
 
