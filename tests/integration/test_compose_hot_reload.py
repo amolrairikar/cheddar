@@ -310,6 +310,17 @@ def test_ui_change_is_picked_up_without_rebuild(dev_stack):
         # that its watcher noticed. Restoring before it has can leave a stale module served
         # forever, because the two writes can merge into one event (seen on Linux CI runners).
         dev_stack.wait_for_hmr_updates(path, updates + 1)
-    dev_stack.wait_for_hmr_updates(path, updates + 2)
-    dev_stack.wait_for(
-        dev_stack.ui_port, path, lambda _status, body, _h: UI_MARKER not in body)
+    # The restore can be merged into the previous change event, or dropped, by the bind-mount
+    # watcher, so counting a second HMR log line is unreliable. What matters is that the served
+    # module stops containing the marker; rewrite the (already restored) file now and then to
+    # nudge the watcher until it does.
+    app = ROOT / "ui" / "src" / "App.tsx"
+    deadline = time.monotonic() + 60
+    while True:
+        _status, body, _headers = dev_stack.get(dev_stack.ui_port, path)
+        if UI_MARKER not in body:
+            break
+        if time.monotonic() > deadline:
+            raise AssertionError(f"{path} still served the marker after restore\n{dev_stack.diagnostics()}")
+        app.write_bytes(app.read_bytes())
+        time.sleep(5)
