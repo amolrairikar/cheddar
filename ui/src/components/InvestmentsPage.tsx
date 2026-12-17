@@ -109,6 +109,7 @@ export function InvestmentsPage() {
           <div className="growth__top">
             <div>
               <h1 className="sr-only">Investments</h1>
+              <p className="eyebrow">Total Investments</p>
               <div className="total">{formatDollars(latest.v)}</div>
               <div className="delta">
                 <span className={`delta__value${diff < 0 ? ' delta__value--down' : ''}`}>

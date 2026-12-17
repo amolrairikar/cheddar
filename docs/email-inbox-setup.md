@@ -8,6 +8,7 @@
 |------------------|------------------------|------------------|----------------------|
 | American Express | AmericanExpress@welcome.americanexpress.com       | Subject contains `Large Purchase Approved`      | transactions-pending |
 | Capital One      | capitalone@notification.capitalone.com | Subject contains `A new transaction was charged to your account`         | transactions-pending |
+| Capital One      | capitalone@notification.capitalone.com | Email body contains `recently credited your account`         | transactions-pending |
 | Chase            | no.reply.alerts@chase.com      | Email body contains `You are receiving this alert because your transaction was more than the`            | transactions-pending |
 | Venmo            | venmo@venmo.com        | Subject contains `paid`          | transactions-pending |
 | Fidelity         | fidelity.alerts@fidelity.com   | Subject contains `Fidelity Alerts: Position Summary`     | transactions-pending |

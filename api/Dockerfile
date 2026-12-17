@@ -4,8 +4,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
-    PYTHONUNBUFFERED=1 \
-    CHEDDAR_DB_PATH=/data/cheddar.db
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
@@ -19,6 +18,8 @@ RUN useradd --system --no-create-home cheddar \
     && mkdir /data \
     && chown cheddar /data
 USER cheddar
+# The API creates cheddar.db in its working directory, which is the data volume.
+WORKDIR /data
 
 EXPOSE 8000
-CMD ["/app/.venv/bin/uvicorn", "main:app", "--app-dir", "api", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["/app/.venv/bin/uvicorn", "main:app", "--app-dir", "/app/api", "--host", "0.0.0.0", "--port", "8000"]

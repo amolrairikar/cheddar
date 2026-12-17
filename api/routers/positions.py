@@ -24,7 +24,7 @@ def list_positions(
         logger.warning("list positions rejected: start_date is after end_date")
         raise HTTPException(status_code=422, detail="start_date must not be after end_date")
     try:
-        with closing(db.connect(db.db_path())) as conn:
+        with closing(db.connect(db.DB_PATH)) as conn:
             items = db.list_positions(conn, start_date=start_date, end_date=end_date)
     except (sqlite3.Error, OSError) as exc:
         logger.exception("could not read positions from the database")
