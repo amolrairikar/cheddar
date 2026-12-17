@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
@@ -10,7 +9,7 @@ from typing import cast
 
 from email_parser.parsing.models import PositionSummary, Transaction
 
-DEFAULT_DB_PATH = "./cheddar.db"
+DB_PATH = "./cheddar.db"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS transactions (
@@ -53,12 +52,6 @@ EDITABLE_COLUMNS = frozenset({"merchant", "amount", "category", "transaction_typ
 # The merchant and amount a client sees: the edit if there is one, else the original.
 _MERCHANT = "COALESCE(merchant, original_merchant)"
 _AMOUNT = "COALESCE(amount, original_amount)"
-
-
-def db_path(env: Mapping[str, str] | None = None) -> str:
-    """The database file named by ``CHEDDAR_DB_PATH`` (default ``./cheddar.db``)."""
-    env = os.environ if env is None else env
-    return env.get("CHEDDAR_DB_PATH") or DEFAULT_DB_PATH
 
 
 def connect(path: str) -> sqlite3.Connection:

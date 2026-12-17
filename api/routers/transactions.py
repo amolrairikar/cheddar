@@ -53,7 +53,7 @@ def list_transactions(
         logger.warning("list transactions rejected: start_date is after end_date")
         raise HTTPException(status_code=422, detail="start_date must not be after end_date")
     try:
-        with closing(db.connect(db.db_path())) as conn:
+        with closing(db.connect(db.DB_PATH)) as conn:
             items = db.list_transactions(
                 conn, deleted, start_date=start_date, end_date=end_date, merchants=merchant,
                 categories=category, original_account_names=original_account_name, tags=tag,
@@ -72,7 +72,7 @@ def update_transaction(
 ) -> TransactionItem:
     changes = update.changes()
     try:
-        with closing(db.connect(db.db_path())) as conn, conn:
+        with closing(db.connect(db.DB_PATH)) as conn, conn:
             item = db.update_transaction(conn, transaction_id, changes)
     except (sqlite3.Error, OSError) as exc:
         logger.exception("could not update transaction %d in the database", transaction_id)
@@ -88,7 +88,7 @@ def update_transaction(
 @router.delete("/transactions")
 def delete_transactions(request: DeleteRequest) -> DeleteResponse:
     try:
-        with closing(db.connect(db.db_path())) as conn, conn:
+        with closing(db.connect(db.DB_PATH)) as conn, conn:
             deleted = db.soft_delete_transactions(conn, request.ids)
     except (sqlite3.Error, OSError) as exc:
         logger.exception("could not delete transactions from the database")

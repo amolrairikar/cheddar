@@ -58,7 +58,7 @@ async def validation_error(request: Request, exc: RequestValidationError) -> Res
 def _persist(loaded: LoadResult) -> None:
     """Save every parsed result in one database transaction (all or nothing)."""
     try:
-        with closing(db.connect(db.db_path())) as conn, conn:
+        with closing(db.connect(db.DB_PATH)) as conn, conn:
             for entry in loaded.parsed:
                 if isinstance(entry.result, PositionSummary):
                     db.save_position_summary(conn, entry.result)

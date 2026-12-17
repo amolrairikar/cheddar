@@ -4,8 +4,6 @@ services:
       context: .
       dockerfile: api/Dockerfile
     env_file: .env
-    environment:
-      CHEDDAR_DB_PATH: /data/cheddar.db
     volumes:
       - cheddar-data:/data
     ports:

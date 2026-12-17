@@ -36,7 +36,7 @@ def no_live_imap(fake_imap, monkeypatch):
 def database(tmp_path, monkeypatch):
     """Every API test writes to a throwaway database, never a real one."""
     path = tmp_path / "test.db"
-    monkeypatch.setenv("CHEDDAR_DB_PATH", str(path))
+    monkeypatch.setattr(db, "DB_PATH", str(path))
     return path
 
 
@@ -344,7 +344,7 @@ def test_database_failure_is_500_and_moves_nothing(client, database, monkeypatch
 
 
 def test_unusable_database_path_is_500(client, tmp_path, monkeypatch):
-    monkeypatch.setenv("CHEDDAR_DB_PATH", str(tmp_path / "missing-dir" / "x.db"))
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "missing-dir" / "x.db"))
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
     assert client.post("/refresh").status_code == 500
     assert set(FakeIMAP.messages) == {"1"}

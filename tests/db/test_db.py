@@ -28,15 +28,8 @@ def rows(conn, sql):
     return conn.execute(sql).fetchall()
 
 
-def test_db_path_default_and_custom():
-    assert db.db_path({}) == "./cheddar.db"
-    assert db.db_path({"CHEDDAR_DB_PATH": ""}) == "./cheddar.db"
-    assert db.db_path({"CHEDDAR_DB_PATH": "/data/money.db"}) == "/data/money.db"
-
-
-def test_db_path_reads_process_environment(monkeypatch):
-    monkeypatch.setenv("CHEDDAR_DB_PATH", "/x/y.db")
-    assert db.db_path() == "/x/y.db"
+def test_db_path_is_fixed():
+    assert db.DB_PATH == "./cheddar.db"
 
 
 def test_first_use_creates_file_and_tables(tmp_path):
