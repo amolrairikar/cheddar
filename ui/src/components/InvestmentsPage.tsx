@@ -6,6 +6,7 @@ import {
   currentGroups,
   fetchPositions,
   filterRange,
+  renameAccount,
   type Position,
   type Range,
 } from '../lib/positions'
@@ -70,6 +71,21 @@ export function InvestmentsPage() {
     setAttempt((n) => n + 1)
   }, [])
 
+  const rename = useCallback(async (account: string, name: string | null) => {
+    const saved = await renameAccount(account, name)
+    // Patch the loaded positions rather than refetching all of them for one field.
+    setLoad((current) =>
+      current.status === 'ready'
+        ? {
+            status: 'ready',
+            positions: current.positions.map((p) =>
+              p.account === account ? { ...p, account_friendly_name: saved } : p,
+            ),
+          }
+        : current,
+    )
+  }, [])
+
   const positions = load.status === 'ready' ? load.positions : NO_POSITIONS
   const history = useMemo(() => buildHistory(positions), [positions])
   const groups = useMemo(() => currentGroups(positions), [positions])
@@ -124,7 +140,7 @@ export function InvestmentsPage() {
         </section>
         <section className="positions" aria-label="Current positions">
           <h2>Positions</h2>
-          <PositionsTable groups={groups} />
+          <PositionsTable groups={groups} onRename={rename} />
         </section>
       </>
     )

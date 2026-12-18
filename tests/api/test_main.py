@@ -770,7 +770,7 @@ def test_positions_shape_and_precision(client, database):
     assert client.get("/positions").json() == {"positions": [{
         "ticker": "VTI", "quantity": "10.500", "price": "250.10", "value": "2626.05",
         "account": "Fidelity 1234", "account_type": "1",
-        "snapshot_date": "2026-11-20T21:00:00+00:00"}]}
+        "snapshot_date": "2026-11-20T21:00:00+00:00", "account_friendly_name": None}]}
 
 
 def test_positions_default_latest_versus_date_range(client, database):
@@ -819,6 +819,7 @@ def test_refresh_then_list_positions(client):
     FakeIMAP.messages = {"1": case_eml("fidelity/position_summary")}
     refreshed = client.post("/refresh").json()["parsed"][0]["result"]["positions"]
     listed = client.get("/positions").json()["positions"]
+    assert [p.pop("account_friendly_name") for p in listed] == [None] * len(listed)
     assert listed == sorted(refreshed, key=lambda p: p["ticker"])
 
 
@@ -844,3 +845,127 @@ def test_cors_preflight_does_not_allow_delete():
         },
     )
     assert "DELETE" not in response.headers.get("access-control-allow-methods", "")
+
+
+def test_cors_preflight_allows_put():
+    client = TestClient(main.app)
+    response = client.options(
+        "/positions/accounts/Fidelity%201234",
+        headers={
+            "Origin": "http://127.0.0.1:3000",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+    assert response.status_code == 200
+    assert "PUT" in response.headers["access-control-allow-methods"]
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_cors_preflight_does_not_allow_other_writes(method):
+    client = TestClient(main.app)
+    response = client.options(
+        "/positions/accounts/Fidelity%201234",
+        headers={
+            "Origin": "http://127.0.0.1:3000",
+            "Access-Control-Request-Method": method,
+        },
+    )
+    assert method not in response.headers.get("access-control-allow-methods", "")
+
+
+ACCOUNT_URL = "/positions/accounts/Fidelity%201234"
+
+
+def name_of(client, account="Fidelity 1234"):
+    items = client.get("/positions").json()["positions"]
+    return {p["account_friendly_name"] for p in items if p["account"] == account}
+
+
+def seed_fidelity(database):
+    seed_positions(database, ("Fidelity 1234", "VTI", "2026-11-20T21:00:00+00:00"),
+                   ("Fidelity 5678", "VTI", "2026-11-20T21:00:00+00:00"))
+
+
+def test_set_account_name(client, database):
+    seed_fidelity(database)
+    response = client.put(ACCOUNT_URL, json={"friendly_name": "Roth IRA"})
+    assert response.status_code == 200
+    assert response.json() == {"account": "Fidelity 1234", "friendly_name": "Roth IRA"}
+    assert name_of(client) == {"Roth IRA"}
+    assert name_of(client, "Fidelity 5678") == {None}
+
+
+def test_set_account_name_is_trimmed_and_replaced(client, database):
+    seed_fidelity(database)
+    client.put(ACCOUNT_URL, json={"friendly_name": "Roth IRA"})
+    response = client.put(ACCOUNT_URL, json={"friendly_name": "  Brokerage  "})
+    assert response.json()["friendly_name"] == "Brokerage"
+    assert name_of(client) == {"Brokerage"}
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_clear_account_name(client, database, blank):
+    seed_fidelity(database)
+    client.put(ACCOUNT_URL, json={"friendly_name": "Roth IRA"})
+    response = client.put(ACCOUNT_URL, json={"friendly_name": blank})
+    assert response.status_code == 200
+    assert response.json() == {"account": "Fidelity 1234", "friendly_name": None}
+    assert name_of(client) == {None}
+
+
+def test_account_name_length_limit(client, database):
+    seed_fidelity(database)
+    assert client.put(ACCOUNT_URL, json={"friendly_name": "x" * 50}).status_code == 200
+    assert client.put(ACCOUNT_URL, json={"friendly_name": " " + "y" * 50 + " "}).status_code == 200
+    assert client.put(ACCOUNT_URL, json={"friendly_name": "z" * 51}).status_code == 422
+    assert name_of(client) == {"y" * 50}
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"friendly_name": 5}, {"friendly_name": ["a"]}, {"friendly_name": "ok", "account": "X"},
+    {"name": "Roth IRA"}, [], "Roth IRA", None])
+def test_account_name_invalid_body_is_422(client, database, body):
+    seed_fidelity(database)
+    client.put(ACCOUNT_URL, json={"friendly_name": "Roth IRA"})
+    assert client.put(ACCOUNT_URL, json=body).status_code == 422
+    assert name_of(client) == {"Roth IRA"}
+
+
+def test_account_name_without_body_is_422(client, database):
+    seed_fidelity(database)
+    assert client.put(ACCOUNT_URL).status_code == 422
+
+
+def test_account_name_unknown_account_is_404(client, database):
+    seed_fidelity(database)
+    for name in ("Roth IRA", None):
+        response = client.put("/positions/accounts/Nonexistent%200000", json={"friendly_name": name})
+        assert response.status_code == 404
+        assert response.json() == {"detail": "account not found"}
+    assert query(database, "SELECT count(*) FROM investment_accounts") == [(0,)]
+
+
+def test_account_name_survives_refresh(client, database):
+    FakeIMAP.messages = {"1": case_eml("fidelity/position_summary")}
+    client.post("/refresh")
+    [account] = {p["account"] for p in client.get("/positions").json()["positions"]}
+    url = f"/positions/accounts/{account}"
+    assert client.put(url, json={"friendly_name": "Roth IRA"}).status_code == 200
+    FakeIMAP.messages = {"2": case_eml("fidelity/position_summary")}
+    assert client.post("/refresh").status_code == 200
+    assert name_of(client, account) == {"Roth IRA"}
+
+
+def test_account_name_database_failure_is_500(client, database, monkeypatch):
+    seed_fidelity(database)
+
+    def boom(conn, account, name):
+        raise sqlite3.OperationalError("disk error")
+
+    real = db.set_account_friendly_name
+    monkeypatch.setattr(db, "set_account_friendly_name", boom)
+    response = client.put(ACCOUNT_URL, json={"friendly_name": "Roth IRA"})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "could not save the account name to the database"}
+    monkeypatch.setattr(db, "set_account_friendly_name", real)
+    assert name_of(client) == {None}

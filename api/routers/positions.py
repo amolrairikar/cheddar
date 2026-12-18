@@ -1,4 +1,4 @@
-"""Read-only endpoint for listing stored investment positions."""
+"""Endpoints for listing stored investment positions and naming their accounts."""
 
 from __future__ import annotations
 
@@ -8,7 +8,12 @@ from contextlib import closing
 import db
 from fastapi import APIRouter, HTTPException
 from logging_config import get_logger
-from schemas import PositionListResponse
+from schemas import (
+    AccountNameResponse,
+    AccountNameUpdate,
+    PositionListItem,
+    PositionListResponse,
+)
 
 from routers.transactions import DateFilter
 
@@ -31,4 +36,21 @@ def list_positions(
         raise HTTPException(
             status_code=500, detail="could not read positions from the database") from exc
     logger.info("listed %d positions", len(items))
-    return PositionListResponse(positions=items)
+    return PositionListResponse(positions=[PositionListItem(**item) for item in items])
+
+
+@router.put("/positions/accounts/{account}")
+def set_account_friendly_name(account: str, update: AccountNameUpdate) -> AccountNameResponse:
+    name = (update.friendly_name or "") or None
+    try:
+        with closing(db.connect(db.DB_PATH)) as conn, conn:
+            found = db.set_account_friendly_name(conn, account, name)
+    except (sqlite3.Error, OSError) as exc:
+        logger.exception("could not save the account name to the database")
+        raise HTTPException(
+            status_code=500, detail="could not save the account name to the database") from exc
+    if not found:
+        logger.warning("account name rejected: account not found")
+        raise HTTPException(status_code=404, detail="account not found")
+    logger.info("%s the friendly name of an account", "set" if name else "cleared")
+    return AccountNameResponse(account=account, friendly_name=name)

@@ -5,15 +5,19 @@ Stores parsed transactions and investment positions in a local SQLite database s
 ## Requirements
 
 ### Requirement: Database location and creation
-The system SHALL store data in the SQLite database file named by the environment variable `CHEDDAR_DB_PATH`, defaulting to `./cheddar.db`. If the file or its tables do not exist, the system SHALL create them automatically. Opening an existing database SHALL NOT remove or alter data already stored.
+The system SHALL store data in the SQLite database file `cheddar.db` in the API's working directory. No environment variable SHALL change the file's name or location. In the Compose stack the file SHALL be on the persistent database volume. If the file or its tables do not exist, the system SHALL create them automatically. Opening an existing database SHALL NOT remove or alter data already stored.
 
 #### Scenario: Default location
-- **WHEN** `CHEDDAR_DB_PATH` is not set
-- **THEN** the database is `./cheddar.db`
+- **WHEN** the API stores data
+- **THEN** the database is `cheddar.db` in its working directory
 
 #### Scenario: Custom location
 - **WHEN** `CHEDDAR_DB_PATH` is set to `/data/money.db`
-- **THEN** the database is `/data/money.db`
+- **THEN** the database is still `cheddar.db` and `/data/money.db` is not created
+
+#### Scenario: Compose database location
+- **WHEN** the API stores data in the Compose stack
+- **THEN** the database is `/data/cheddar.db` on the persistent volume
 
 #### Scenario: First use creates tables
 - **WHEN** the database file does not exist and data is saved
@@ -159,3 +163,26 @@ The system SHALL allow a stored transaction to hold an edited merchant and an ed
 #### Scenario: Edits survive re-import
 - **WHEN** a transaction is edited and a transaction from the same source email is saved again
 - **THEN** no row is added and the edited values, category, transaction type and tags are unchanged
+
+### Requirement: Investment account friendly names
+The system SHALL store at most one friendly name per investment account, identified by the account's name as stored on its positions. A friendly name SHALL be a non-empty text. Setting a friendly name for an account that already has one SHALL replace it, and clearing it SHALL remove it so that the account has none. Friendly names SHALL be kept separately from positions: saving, replacing or adding positions SHALL NOT change, add or remove any friendly name. Opening a database that has no friendly name storage SHALL add it without removing or changing any stored data, and opening an already upgraded database SHALL change nothing.
+
+#### Scenario: Name set
+- **WHEN** the friendly name `Roth IRA` is set for account `Fidelity 1234`
+- **THEN** that account's friendly name is `Roth IRA`
+
+#### Scenario: Name replaced
+- **WHEN** account `Fidelity 1234` has the friendly name `Roth IRA` and `Brokerage` is set
+- **THEN** its friendly name is `Brokerage` and only one name is stored for it
+
+#### Scenario: Name cleared
+- **WHEN** the friendly name of account `Fidelity 1234` is cleared
+- **THEN** the account has no friendly name
+
+#### Scenario: Positions re-saved
+- **WHEN** account `Fidelity 1234` has a friendly name and a new position summary for it is saved, including a position that replaces a stored one
+- **THEN** its friendly name is unchanged
+
+#### Scenario: Older database upgraded
+- **WHEN** a database created before friendly names that holds positions is opened
+- **THEN** the positions are unchanged and no account has a friendly name

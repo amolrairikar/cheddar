@@ -30,11 +30,12 @@ logger = get_logger("main")
 
 app = FastAPI(title="cheddar")
 # The UI runs on its own loopback port, so the browser needs CORS to read the API.
-# Only safe methods and only loopback origins: the API has no authentication.
+# Only reads, plus PUT for naming an account, and only loopback origins: the API has no
+# authentication.
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
-    allow_methods=["GET", "HEAD", "OPTIONS"],
+    allow_methods=["GET", "HEAD", "OPTIONS", "PUT"],
 )
 app.include_router(transactions.router)
 app.include_router(positions.router)

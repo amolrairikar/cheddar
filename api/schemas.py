@@ -36,8 +36,26 @@ class PositionOut(_FromDataclass):
     snapshot_date: str
 
 
+class PositionListItem(PositionOut):
+    account_friendly_name: str | None
+
+
 class PositionListResponse(BaseModel):
-    positions: list[PositionOut]
+    positions: list[PositionListItem]
+
+
+class AccountNameUpdate(BaseModel):
+    """The new friendly name: text of at most 50 characters once trimmed, or null to clear."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Required, so an empty body is rejected rather than silently clearing the name.
+    friendly_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] | None
+
+
+class AccountNameResponse(BaseModel):
+    account: str
+    friendly_name: str | None
 
 
 class PositionSummaryResult(_FromDataclass):
