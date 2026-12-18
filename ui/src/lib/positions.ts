@@ -5,6 +5,7 @@ export interface Position {
   value: string
   account: string
   account_type: string
+  account_friendly_name: string | null
   snapshot_date: string
 }
 
@@ -26,6 +27,8 @@ export interface Holding {
 
 export interface AccountGroup {
   account: string
+  /** The user's name for the account, shown after `account`; null when none is set. */
+  friendlyName: string | null
   total: number
   /** Share of the total across accounts, 0 to 1. */
   share: number
@@ -46,6 +49,20 @@ export async function fetchPositions(signal?: AbortSignal): Promise<Position[]> 
   return body.positions
 }
 
+/**
+ * Set an account's friendly name; an empty or null name clears it.
+ * Resolves to the name the API stored (null when cleared).
+ */
+export async function renameAccount(account: string, name: string | null): Promise<string | null> {
+  const response = await fetch(`${API_URL}/positions/accounts/${encodeURIComponent(account)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ friendly_name: name }),
+  })
+  if (!response.ok) throw new Error(`rename request failed (${response.status})`)
+  const body = (await response.json()) as { friendly_name: string | null }
+  return body.friendly_name
+}
 
 /**
  * Total value per UTC day. Each account counts at its latest snapshot on or
@@ -114,7 +131,7 @@ export function currentGroups(positions: Position[]): AccountGroup[] {
         allocation: total ? Number(p.value) / total : 0,
       }))
       .sort((a, b) => b.value - a.value)
-    return { account, total, share: 0, holdings }
+    return { account, friendlyName: items[0].account_friendly_name, total, share: 0, holdings }
   })
   const grand = groups.reduce((s, g) => s + g.total, 0)
   return groups

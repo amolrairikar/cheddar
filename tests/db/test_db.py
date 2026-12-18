@@ -413,7 +413,8 @@ def test_positions_keep_stored_precision(conn):
     [item] = db.list_positions(conn)
     assert item == {"ticker": "VTI", "quantity": "1.5000", "price": "10.00", "value": "15.00",
                     "account": "A", "account_type": "1",
-                    "snapshot_date": "2026-11-20T21:00:00+00:00"}
+                    "snapshot_date": "2026-11-20T21:00:00+00:00",
+                    "account_friendly_name": None}
 
 
 def test_positions_date_range_lists_all_snapshots_inclusively(conn):
@@ -437,3 +438,86 @@ def test_positions_ordered_by_account_date_ticker(conn):
     )
     assert [r[:2] for r in listed(conn, start_date=Date(2026, 11, 1))] == [
         ("A", "CCC"), ("A", "BBB"), ("A", "ZZZ"), ("B", "AAA")]
+
+
+def test_fresh_database_has_account_names_table(conn):
+    assert rows(conn, "SELECT account, friendly_name FROM investment_accounts") == []
+
+
+def test_older_database_without_account_names_is_upgraded(tmp_path):
+    path = tmp_path / "old.db"
+    with closing(sqlite3.connect(path)) as old:
+        old.execute(
+            "CREATE TABLE investment_positions (ticker TEXT NOT NULL, quantity TEXT NOT NULL,"
+            " price TEXT NOT NULL, value TEXT NOT NULL, account TEXT NOT NULL,"
+            " account_type TEXT NOT NULL, snapshot_date TEXT NOT NULL,"
+            " PRIMARY KEY (account, ticker, snapshot_date))")
+        old.execute("INSERT INTO investment_positions VALUES"
+                    " ('VTI', '1', '2', '2', 'A', '1', '2026-11-20T21:00:00+00:00')")
+        old.commit()
+    with closing(db.connect(str(path))) as c:
+        assert listed(c) == [("A", "VTI", "2026-11-20T21:00:00+00:00")]
+        assert db.list_positions(c)[0]["account_friendly_name"] is None
+
+
+def friendly_names(conn):
+    return {p["account"]: p["account_friendly_name"] for p in db.list_positions(conn)}
+
+
+def test_friendly_name_set_replaced_and_cleared(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00"))
+    assert friendly_names(conn) == {"A": None}
+    assert db.set_account_friendly_name(conn, "A", "Roth IRA") is True
+    assert friendly_names(conn) == {"A": "Roth IRA"}
+    db.set_account_friendly_name(conn, "A", "Brokerage")
+    assert friendly_names(conn) == {"A": "Brokerage"}
+    assert rows(conn, "SELECT count(*) FROM investment_accounts") == [(1,)]
+    db.set_account_friendly_name(conn, "A", None)
+    assert friendly_names(conn) == {"A": None}
+    assert rows(conn, "SELECT count(*) FROM investment_accounts") == [(0,)]
+
+
+@pytest.mark.parametrize("blank", ["", "   ", None])
+def test_friendly_name_blank_clears(conn, blank):
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00"))
+    db.set_account_friendly_name(conn, "A", "Roth IRA")
+    db.set_account_friendly_name(conn, "A", blank)
+    assert friendly_names(conn) == {"A": None}
+
+
+def test_friendly_name_is_trimmed(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00"))
+    db.set_account_friendly_name(conn, "A", "  Roth IRA  ")
+    assert friendly_names(conn) == {"A": "Roth IRA"}
+
+
+def test_friendly_name_for_unknown_account_is_refused(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00"))
+    assert db.set_account_friendly_name(conn, "B", "Roth IRA") is False
+    assert db.set_account_friendly_name(conn, "B", None) is False
+    assert rows(conn, "SELECT count(*) FROM investment_accounts") == [(0,)]
+
+
+def test_friendly_name_only_applies_to_its_account(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00"),
+                   position("B", "VTI", "2026-11-20T21:00:00+00:00"))
+    db.set_account_friendly_name(conn, "A", "Roth IRA")
+    assert friendly_names(conn) == {"A": "Roth IRA", "B": None}
+
+
+def test_friendly_name_in_default_and_date_range_listings(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-10T21:00:00+00:00"),
+                   position("A", "VXUS", "2026-11-20T21:00:00+00:00"))
+    db.set_account_friendly_name(conn, "A", "Roth IRA")
+    names = [p["account_friendly_name"] for p in db.list_positions(conn)]
+    assert names == ["Roth IRA"]
+    names = [p["account_friendly_name"] for p in db.list_positions(conn, start_date=Date(2026, 11, 1))]
+    assert names == ["Roth IRA", "Roth IRA"]
+
+
+def test_friendly_name_survives_position_resave(conn):
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00", price="10.00"))
+    db.set_account_friendly_name(conn, "A", "Roth IRA")
+    save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00", price="11.00"),
+                   position("A", "VXUS", "2026-11-25T21:00:00+00:00"))
+    assert friendly_names(conn) == {"A": "Roth IRA"}

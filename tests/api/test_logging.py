@@ -120,6 +120,8 @@ def test_positions_logged(client, logs):
     (lambda c: c.request("DELETE", "/transactions", json={"ids": [1]}),
      "could not delete transactions from the database"),
     (lambda c: c.get("/positions"), "could not read positions from the database"),
+    (lambda c: c.put("/positions/accounts/A", json={"friendly_name": "x"}),
+     "could not save the account name to the database"),
 ])
 def test_endpoint_db_failures_log_cause(client, logs, monkeypatch, call, detail):
     broken_db(monkeypatch)

@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS investment_positions (
     snapshot_date TEXT NOT NULL,
     PRIMARY KEY (account, ticker, snapshot_date)
 );
+
+CREATE TABLE IF NOT EXISTS investment_accounts (
+    account TEXT PRIMARY KEY,
+    friendly_name TEXT NOT NULL
+);
 """
 
 
@@ -129,12 +134,37 @@ def list_positions(
             "snapshot_date = (SELECT MAX(snapshot_date) FROM investment_positions AS latest"
             " WHERE latest.account = investment_positions.account)")
     keys = ("ticker", "quantity", "price", "value", "account", "account_type", "snapshot_date")
+    columns = [f"investment_positions.{key}" for key in keys]
     rows = conn.execute(
-        f"SELECT {', '.join(keys)} FROM investment_positions WHERE {' AND '.join(conditions)}"
-        " ORDER BY account, snapshot_date, ticker",
+        f"SELECT {', '.join(columns)}, investment_accounts.friendly_name"
+        " FROM investment_positions LEFT JOIN investment_accounts"
+        " ON investment_accounts.account = investment_positions.account"
+        f" WHERE {' AND '.join(conditions)}"
+        " ORDER BY investment_positions.account, snapshot_date, ticker",
         params,
     ).fetchall()
-    return [dict(zip(keys, row)) for row in rows]
+    return [dict(zip((*keys, "account_friendly_name"), row)) for row in rows]
+
+
+def set_account_friendly_name(conn: sqlite3.Connection, account: str, name: str | None) -> bool:
+    """Set an account's friendly name, or clear it when ``name`` is None or blank.
+
+    Returns False, changing nothing, when no position is stored for the account.
+    """
+    if conn.execute(
+        "SELECT 1 FROM investment_positions WHERE account = ? LIMIT 1", (account,)
+    ).fetchone() is None:
+        return False
+    name = (name or "").strip()
+    if name:
+        conn.execute(
+            "INSERT INTO investment_accounts (account, friendly_name) VALUES (?, ?)"
+            " ON CONFLICT (account) DO UPDATE SET friendly_name = excluded.friendly_name",
+            (account, name),
+        )
+    else:
+        conn.execute("DELETE FROM investment_accounts WHERE account = ?", (account,))
+    return True
 
 
 def soft_delete_transactions(conn: sqlite3.Connection, ids: list[int]) -> list[int]:

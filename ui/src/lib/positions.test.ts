@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildHistory,
   change,
   currentGroups,
   filterRange,
+  renameAccount,
   type Point,
   type Position,
 } from './positions'
@@ -14,6 +15,7 @@ const pos = (
   value: number,
   snapshot_date: string,
   account_type = 'Brokerage',
+  account_friendly_name: string | null = null,
 ): Position => ({
   ticker,
   quantity: '1.0',
@@ -21,6 +23,7 @@ const pos = (
   value: String(value),
   account,
   account_type,
+  account_friendly_name,
   snapshot_date,
 })
 
@@ -112,5 +115,49 @@ describe('filterRange and change', () => {
     expect(change([at(2026, 1, 1, 10000), at(2026, 2, 1, 11000)])).toEqual({ diff: 1000, pct: 10 })
     expect(change([at(2026, 1, 1, 10000)])).toEqual({ diff: 0, pct: 0 })
     expect(change([])).toEqual({ diff: 0, pct: 0 })
+  })
+})
+
+describe('friendly names', () => {
+  it('carries the account friendly name into its group', () => {
+    const groups = currentGroups([
+      pos('A', 'VTI', 600, '2026-11-01T12:00:00+00:00', 'Brokerage', 'Roth IRA'),
+      pos('A', 'BND', 100, '2026-11-01T12:00:00+00:00', 'Brokerage', 'Roth IRA'),
+      pos('B', 'VTI', 50, '2026-11-01T12:00:00+00:00'),
+    ])
+    expect(groups.find((g) => g.account === 'A')!.friendlyName).toBe('Roth IRA')
+    expect(groups.find((g) => g.account === 'B')!.friendlyName).toBeNull()
+  })
+})
+
+describe('renameAccount', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('PUTs the name to the encoded account path and returns the stored name', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ account: 'Fidelity 1234', friendly_name: 'Roth IRA' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(renameAccount('Fidelity 1234', 'Roth IRA')).resolves.toBe('Roth IRA')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toMatch(/\/positions\/accounts\/Fidelity%201234$/)
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body)).toEqual({ friendly_name: 'Roth IRA' })
+  })
+
+  it('sends null to clear the name', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ account: 'A', friendly_name: null }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(renameAccount('A', null)).resolves.toBeNull()
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ friendly_name: null })
+  })
+
+  it('throws when the API rejects the request', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 }))
+    await expect(renameAccount('A', 'x')).rejects.toThrow('404')
   })
 })
