@@ -1,32 +1,37 @@
-# React + TypeScript + Vite
+# cheddar UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + TypeScript + Vite frontend for cheddar.
 
-Currently, two official plugins are available:
+## Stack
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- [Tailwind CSS v4](https://tailwindcss.com) via `@tailwindcss/vite`
+- [shadcn/ui](https://ui.shadcn.com) components (Base UI primitives) in `src/components/ui/`
+- [Recharts](https://recharts.org) for the growth chart
+- Geist Sans / Geist Mono, self-hosted via `@fontsource-variable`
+- Oxlint for linting, Vitest for tests
 
-## React Compiler
+## Scripts
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm run dev      # development server
+npm run build    # type-check and build the static bundle
+npm run lint     # oxlint
+npm test         # vitest
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Theme
+
+The cheddar colors live in `src/index.css`, mapped onto shadcn's semantic variables
+(`--background`, `--primary`, `--accent`, `--sidebar-*`, ...). Extra palette colors
+(`--cheddar-*`, `--gain`, `--loss`) are exposed as Tailwind colors, e.g. `text-gain`,
+`bg-cheddar-deep`. There is a single light theme.
+
+## Adding shadcn components
+
+```sh
+npx shadcn@latest add <component>
+```
+
+Components are generated into `src/components/ui/` and import `cn` from `@/lib/utils`.
+The `@/` alias points at `src/`. If the CLI generates `import { cn } from "cn"`, change it to
+`@/lib/utils`.

@@ -5,11 +5,23 @@ Shows the user how their investments have grown and what each account holds, usi
 ## Requirements
 
 ### Requirement: Investments page layout
-The UI SHALL serve an Investments page as its main page. The page SHALL have a header with the cheddar logo and wordmark and a navigation list whose Investments entry is marked as the current page, followed by the growth chart section and the positions section. The page SHALL use the cheddar theme: a cream background, cheddar-yellow accents and dark brown text.
+The UI SHALL serve an Investments page as its main page. The page SHALL have a sidebar containing the cheddar logo and wordmark and a navigation list with Dashboard, Transactions and Investments entries, each with an icon, where the Investments entry is marked as the current page; the main area SHALL contain the growth chart section followed by the positions section. On wide screens the sidebar SHALL be visible and the user SHALL be able to collapse it to a narrow rail showing only icons and expand it again. On narrow screens the sidebar SHALL be hidden and SHALL open as an overlay from a visible trigger button. The page SHALL use the cheddar theme: a cream background, cheddar-yellow accents and dark brown text.
 
 #### Scenario: Page renders
-- **WHEN** a user opens the UI in a browser
-- **THEN** the Investments page renders with the cheddar header, the growth chart section and the positions section, and the Investments navigation entry is marked as current
+- **WHEN** a user opens the UI in a browser on a wide screen
+- **THEN** the Investments page renders with the sidebar, the growth chart section and the positions section, and the Investments navigation entry is marked as current
+
+#### Scenario: Collapse the sidebar
+- **WHEN** a user activates the sidebar toggle on a wide screen
+- **THEN** the sidebar shrinks to an icon-only rail, the navigation entries remain reachable by their icons with accessible names, and activating the toggle again restores the full sidebar
+
+#### Scenario: Narrow screen
+- **WHEN** the page is opened on a narrow screen
+- **THEN** the sidebar is hidden, a trigger button is visible, and activating it opens the navigation as an overlay that can be dismissed
+
+#### Scenario: Theme colors unchanged
+- **WHEN** the page renders
+- **THEN** the background is cream, accents are cheddar yellow, and text is dark brown, as before the sidebar was introduced
 
 ### Requirement: Growth chart
 The page SHALL show a line chart of total investment value in US dollars over time. Each point SHALL be the sum of `value` across all accounts at one snapshot date, using each account's most recent snapshot on or before that date. The chart SHALL show the full stored history by default. The page SHALL show the latest total value and the dollar and percent change over the selected range.
@@ -99,11 +111,15 @@ While the page waits for the API it SHALL show a loading state. When the API ret
 - **THEN** the page requests the positions again and shows the data if the request succeeds
 
 ### Requirement: Accessibility of the page
-Range options and account rows SHALL be keyboard-operable buttons that expose their selected or expanded state. The chart SHALL have a text alternative stating the range and the first and last values. Text SHALL have a contrast ratio of at least 4.5:1 against its background.
+Range options and account rows SHALL be keyboard-operable controls that expose their selected or expanded state. The chart SHALL have a text alternative stating the range and the first and last values. Text SHALL have a contrast ratio of at least 4.5:1 against its background. The sidebar trigger and navigation entries SHALL be keyboard-operable and have accessible names, including when the sidebar is collapsed to icons.
 
 #### Scenario: Keyboard use
 - **WHEN** a user tabs to a range option or an account row and presses Enter or Space
 - **THEN** it is activated the same way as a click
+
+#### Scenario: Collapsed sidebar names
+- **WHEN** the sidebar is collapsed to icons
+- **THEN** each navigation entry still has an accessible name and the current page is still exposed as current
 
 ### Requirement: Rename an account inline
 Each account row SHALL have an edit button, separate from the expand/collapse control so that using one does not trigger the other, with an accessible name that identifies the account. Activating it SHALL replace the account's title with a text input holding the current friendly name (empty if none), focused with its text selected, plus Save and Cancel buttons. The input SHALL accept at most 50 characters. Save, or Enter in the input, SHALL send the trimmed text to the API, and an empty text SHALL clear the name. Cancel, or Escape in the input, SHALL close the editor without sending anything. While a save is in progress the editor SHALL not accept another save. After a successful save the editor SHALL close, the row SHALL show the new name (or none, when cleared), and the page SHALL briefly confirm the change in a status message. If the save fails, the editor SHALL stay open with the entered text, and the page SHALL show an error message. The editor SHALL NOT show helper text beneath the input. Only one account SHALL be edited at a time.
