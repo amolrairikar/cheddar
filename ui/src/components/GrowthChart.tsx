@@ -12,9 +12,9 @@ function TipContent({ active, payload }: { active?: boolean; payload?: readonly 
   const point = payload?.[0]?.payload
   if (!active || !point) return null
   return (
-    <div className="chart__tip">
-      <div className="chart__tip-date">{formatDate(point.t)}</div>
-      <div className="chart__tip-value">{formatDollars(point.v)}</div>
+    <div className="rounded-[10px] bg-foreground px-3 py-2 text-white">
+      <div className="text-xs">{formatDate(point.t)}</div>
+      <div className="text-base font-bold">{formatDollars(point.v)}</div>
     </div>
   )
 }
@@ -32,7 +32,7 @@ export function GrowthChart({ points, label }: Props) {
   const spanDays = (last.t - points[0].t) / DAY
 
   return (
-    <div className="chart" role="img" aria-label={label}>
+    <div className="chart w-full touch-pan-y" role="img" aria-label={label}>
       <ResponsiveContainer width="100%" height={260}>
         <AreaChart
           data={points}
@@ -40,7 +40,7 @@ export function GrowthChart({ points, label }: Props) {
           onMouseMove={() => setHovering(true)}
           onMouseLeave={() => setHovering(false)}
         >
-          <CartesianGrid vertical={false} stroke="#F0E6CC" />
+          <CartesianGrid vertical={false} stroke="var(--border)" />
           <XAxis
             dataKey="t"
             type="number"
@@ -61,21 +61,21 @@ export function GrowthChart({ points, label }: Props) {
           />
           <Tooltip
             content={<TipContent />}
-            cursor={{ stroke: '#2B2113', strokeOpacity: 0.35, strokeDasharray: '3 3' }}
+            cursor={{ stroke: 'var(--foreground)', strokeOpacity: 0.35, strokeDasharray: '3 3' }}
             isAnimationActive={false}
           />
           <Area
             dataKey="v"
-            stroke="#C77700"
+            stroke="var(--cheddar-line)"
             strokeWidth={2.5}
-            fill="#F4B400"
+            fill="var(--cheddar)"
             fillOpacity={0.16}
             dot={false}
-            activeDot={{ r: 6, fill: '#fff', stroke: '#C77700', strokeWidth: 3 }}
+            activeDot={{ r: 6, fill: '#fff', stroke: 'var(--cheddar-line)', strokeWidth: 3 }}
             isAnimationActive={false}
           />
           {!hovering && (
-            <ReferenceDot x={last.t} y={last.v} r={5} fill="#C77700" stroke="none" ifOverflow="extendDomain" />
+            <ReferenceDot x={last.t} y={last.v} r={5} fill="var(--cheddar-line)" stroke="none" ifOverflow="extendDomain" />
           )}
         </AreaChart>
       </ResponsiveContainer>

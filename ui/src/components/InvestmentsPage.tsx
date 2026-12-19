@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from '@/lib/utils'
 import { formatChange, formatDollars } from '../lib/format'
 import {
   buildHistory,
@@ -10,8 +14,7 @@ import {
   type Position,
   type Range,
 } from '../lib/positions'
-import { GrowthChart } from './GrowthChart'
-import { Logo } from './Logo'
+import { GrowthChart } from '@/components/GrowthChart'
 import { PositionsTable } from './PositionsTable'
 import { RangeSelector } from './RangeSelector'
 
@@ -28,24 +31,6 @@ const RANGE_NAMES: Record<Range, string> = {
   YTD: 'year to date',
   '1Y': 'past year',
   All: 'all time',
-}
-
-function Header() {
-  return (
-    <header className="site-header">
-      <div className="site-header__inner">
-        <div className="brand">
-          <Logo />
-          <span className="brand__name">cheddar</span>
-        </div>
-        <nav className="nav" aria-label="Main">
-          <a href="#">Dashboard</a>
-          <a href="#">Transactions</a>
-          <a href="#" aria-current="page">Investments</a>
-        </nav>
-      </div>
-    </header>
-  )
 }
 
 export function InvestmentsPage() {
@@ -94,25 +79,31 @@ export function InvestmentsPage() {
   let body
   if (load.status === 'loading') {
     body = (
-      <section className="card growth" aria-busy="true" aria-label="Loading investments">
-        <p className="eyebrow">Loading investments…</p>
-        <div className="skeleton" />
-      </section>
+      <Card className="gap-5 p-5 sm:p-7" role="region" aria-busy="true" aria-label="Loading investments">
+        <p className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">
+          Loading investments…
+        </p>
+        <Skeleton className="h-70 rounded-xl bg-cheddar-wash" />
+      </Card>
     )
   } else if (load.status === 'error') {
     body = (
-      <section className="card state" role="alert">
-        <h2>Couldn’t load your investments</h2>
-        <p>The cheddar API didn’t respond as expected.</p>
-        <button type="button" onClick={retry}>Try again</button>
-      </section>
+      <Card className="items-center gap-3 px-6 py-12 text-center" role="alert">
+        <h2 className="text-xl font-semibold">Couldn’t load your investments</h2>
+        <p className="text-muted-foreground">The cheddar API didn’t respond as expected.</p>
+        <Button type="button" className="h-11 rounded-full px-5 font-semibold" onClick={retry}>
+          Try again
+        </Button>
+      </Card>
     )
   } else if (positions.length === 0) {
     body = (
-      <section className="card state">
-        <h2>No investments yet</h2>
-        <p>Nothing has been loaded yet. Refresh your email to pull in position summaries.</p>
-      </section>
+      <Card className="items-center gap-3 px-6 py-12 text-center">
+        <h2 className="text-xl font-semibold">No investments yet</h2>
+        <p className="text-muted-foreground">
+          Nothing has been loaded yet. Refresh your email to pull in position summaries.
+        </p>
+      </Card>
     )
   } else {
     const { diff, pct } = change(visible)
@@ -121,35 +112,34 @@ export function InvestmentsPage() {
     const chartLabel = `Line chart of total investment value, ${RANGE_NAMES[range]}, from ${formatDollars(first.v)} to ${formatDollars(visible[visible.length - 1].v)}`
     body = (
       <>
-        <section className="card growth" aria-label="Portfolio growth">
-          <div className="growth__top">
+        <Card className="gap-5 p-5 sm:p-7" role="region" aria-label="Portfolio growth">
+          <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h1 className="sr-only">Investments</h1>
-              <p className="eyebrow">Total Investments</p>
-              <div className="total">{formatDollars(latest.v)}</div>
-              <div className="delta">
-                <span className={`delta__value${diff < 0 ? ' delta__value--down' : ''}`}>
+              <p className="text-sm font-semibold tracking-wider text-muted-foreground uppercase">
+                Total Investments
+              </p>
+              <div className="mt-1 text-[44px] leading-[1.1] font-bold tracking-tight">
+                {formatDollars(latest.v)}
+              </div>
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className={cn('font-semibold', diff < 0 ? 'text-loss' : 'text-gain')}>
                   {formatChange(diff, pct)}
                 </span>
-                <span className="delta__range">{RANGE_NAMES[range]}</span>
+                <span className="text-muted-foreground">{RANGE_NAMES[range]}</span>
               </div>
             </div>
             <RangeSelector value={range} onChange={setRange} />
           </div>
           <GrowthChart points={visible} label={chartLabel} />
-        </section>
-        <section className="positions" aria-label="Current positions">
-          <h2>Positions</h2>
+        </Card>
+        <section className="flex flex-col gap-4" aria-label="Current positions">
+          <h2 className="text-[22px] font-semibold tracking-tight">Positions</h2>
           <PositionsTable groups={groups} onRename={rename} />
         </section>
       </>
     )
   }
 
-  return (
-    <>
-      <Header />
-      <main className="page">{body}</main>
-    </>
-  )
+  return body
 }

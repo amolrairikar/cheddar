@@ -1,4 +1,12 @@
+import { ChevronRight, Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 import { formatCents, formatPercent, formatShares } from '../lib/format'
 import type { AccountGroup as Group } from '../lib/positions'
 
@@ -39,11 +47,11 @@ function NameEditor({
   }
 
   return (
-    <div className="editor">
-      <span className="group__title">{group.account}</span>
-      <input
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="font-bold">{group.account}</span>
+      <Input
         ref={input}
-        className="editor__input"
+        className="h-11 w-55 max-w-full rounded-xl border-2 border-cheddar-deep bg-card px-3.5 text-base"
         type="text"
         value={draft}
         maxLength={MAX_NAME}
@@ -59,14 +67,24 @@ function NameEditor({
           }
         }}
       />
-      <button type="button" className="editor__save" disabled={saving} onClick={() => void save()}>
+      <Button
+        type="button"
+        className="h-11 rounded-full px-5 font-semibold"
+        disabled={saving}
+        onClick={() => void save()}
+      >
         Save
-      </button>
-      <button type="button" className="editor__cancel" onClick={() => onDone(false)}>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        className="h-11 rounded-full px-4 font-semibold text-muted-foreground"
+        onClick={() => onDone(false)}
+      >
         Cancel
-      </button>
+      </Button>
       {failed && (
-        <span className="editor__error" role="alert">
+        <span className="text-sm font-semibold text-destructive" role="alert">
           Couldn’t save the name. Try again.
         </span>
       )}
@@ -88,62 +106,72 @@ function AccountGroup({
 } & Rename) {
   const [open, setOpen] = useState(true)
   return (
-    <div className="group">
-      <div className="row group__head">
-        <div className="group__name">
-          <button
-            type="button"
-            className="icon-button"
-            aria-expanded={open}
-            aria-label={`${group.account} holdings`}
-            onClick={() => setOpen(!open)}
-          >
-            <svg className={`chevron${open ? ' chevron--open' : ''}`} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M5 3l6 5-6 5" fill="none" stroke="#6F624A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-          {editing ? (
-            <NameEditor group={group} onRename={onRename} onDone={onEditDone} />
-          ) : (
-            <>
-              <span className="group__title">{group.account}</span>
-              {group.friendlyName && <span className="group__friendly">({group.friendlyName})</span>}
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={
-                  group.friendlyName
-                    ? `Rename ${group.account} (${group.friendlyName})`
-                    : `Add a friendly name to ${group.account}`
-                }
-                onClick={onEdit}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="#6F624A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-            </>
-          )}
-        </div>
-        <span className="num" style={{ fontWeight: 700 }}>{formatCents(group.total)}</span>
-        <span className="muted">{formatPercent(group.share)} of total</span>
-      </div>
+    <TableBody>
+      <TableRow className="bg-cheddar-wash hover:bg-cheddar-wash">
+        <TableCell colSpan={3} className="px-6 py-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <Button
+              type="button"
+              variant="ghost"
+              className="size-11 rounded-xl hover:bg-cheddar-tint"
+              aria-expanded={open}
+              aria-label={`${group.account} holdings`}
+              onClick={() => setOpen(!open)}
+            >
+              <ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} aria-hidden="true" />
+            </Button>
+            {editing ? (
+              <NameEditor group={group} onRename={onRename} onDone={onEditDone} />
+            ) : (
+              <>
+                <span className="font-bold">{group.account}</span>
+                {group.friendlyName && (
+                  <span className="font-medium text-muted-foreground">({group.friendlyName})</span>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="size-11 rounded-xl hover:bg-cheddar-tint"
+                  aria-label={
+                    group.friendlyName
+                      ? `Rename ${group.account} (${group.friendlyName})`
+                      : `Add a friendly name to ${group.account}`
+                  }
+                  onClick={onEdit}
+                >
+                  <Pencil className="size-4.5 text-muted-foreground" aria-hidden="true" />
+                </Button>
+              </>
+            )}
+          </div>
+        </TableCell>
+        <TableCell className="px-6 py-1 text-right font-bold">{formatCents(group.total)}</TableCell>
+        <TableCell className="px-6 py-1 text-[13px] text-muted-foreground">
+          {formatPercent(group.share)} of total
+        </TableCell>
+      </TableRow>
       {open &&
         group.holdings.map((h) => (
-          <div className="row row--holding" key={h.ticker}>
-            <span className="ticker">{h.ticker}</span>
-            <span className="num">{formatShares(h.quantity)}</span>
-            <span className="num">{formatCents(h.price)}</span>
-            <span className="num value">{formatCents(h.value)}</span>
-            <span className="alloc">
-              <span className="alloc__track">
-                <span className="alloc__bar" style={{ display: 'block', width: `${(h.allocation * 100).toFixed(1)}%` }} />
-              </span>
-              <span className="alloc__pct">{formatPercent(h.allocation)}</span>
-            </span>
-          </div>
+          <TableRow key={h.ticker} className="border-border/60">
+            <TableCell className="py-3.5 pr-6 pl-13 font-bold">{h.ticker}</TableCell>
+            <TableCell className="px-6 py-3.5 text-right">{formatShares(h.quantity)}</TableCell>
+            <TableCell className="px-6 py-3.5 text-right">{formatCents(h.price)}</TableCell>
+            <TableCell className="px-6 py-3.5 text-right font-semibold">{formatCents(h.value)}</TableCell>
+            <TableCell className="px-6 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <Progress
+                  value={h.allocation * 100}
+                  aria-label={`${h.ticker} allocation`}
+                  className="flex-1 gap-0 [&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:bg-cheddar-deep [&_[data-slot=progress-track]]:h-2 [&_[data-slot=progress-track]]:rounded-full [&_[data-slot=progress-track]]:bg-accent"
+                />
+                <span className="w-10 text-right text-[13px] text-muted-foreground">
+                  {formatPercent(h.allocation)}
+                </span>
+              </div>
+            </TableCell>
+          </TableRow>
         ))}
-    </div>
+    </TableBody>
   )
 }
 
@@ -151,47 +179,42 @@ export function PositionsTable({ groups, onRename }: { groups: Group[] } & Renam
   const total = groups.reduce((s, g) => s + g.total, 0)
   // Only one account is edited at a time; opening another closes the first without saving.
   const [editing, setEditing] = useState<string | null>(null)
-  const [status, setStatus] = useState('')
-
-  useEffect(() => {
-    if (!status) return
-    const timer = setTimeout(() => setStatus(''), 3000)
-    return () => clearTimeout(timer)
-  }, [status])
 
   async function rename(account: string, name: string | null) {
     await onRename(account, name)
-    setStatus(name ? `${account} renamed to “${name}”` : 'Name removed')
+    toast(name ? `${account} renamed to “${name}”` : 'Name removed')
   }
 
   return (
-    <>
-      <div className="card table-scroll">
-        <div className="table">
-          <div className="row row--head">
-            <span>Holding</span>
-            <span className="num">Shares</span>
-            <span className="num">Price</span>
-            <span className="num">Value</span>
-            <span>Allocation</span>
-          </div>
-          {groups.map((g) => (
-            <AccountGroup
-              key={g.account}
-              group={g}
-              editing={editing === g.account}
-              onEdit={() => setEditing(g.account)}
-              onEditDone={() => setEditing(null)}
-              onRename={rename}
-            />
-          ))}
-          <div className="total-row">
-            <span>Total</span>
-            <span>{formatCents(total)}</span>
-          </div>
-        </div>
-      </div>
-      <div className={`toast${status ? ' toast--shown' : ''}`} role="status">{status}</div>
-    </>
+    <Card className="gap-0 overflow-hidden p-0">
+      <Table className="min-w-155">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="h-auto px-6 py-3.5 text-[13px] font-semibold text-muted-foreground">Holding</TableHead>
+            <TableHead className="h-auto px-6 py-3.5 text-right text-[13px] font-semibold text-muted-foreground">Shares</TableHead>
+            <TableHead className="h-auto px-6 py-3.5 text-right text-[13px] font-semibold text-muted-foreground">Price</TableHead>
+            <TableHead className="h-auto px-6 py-3.5 text-right text-[13px] font-semibold text-muted-foreground">Value</TableHead>
+            <TableHead className="h-auto px-6 py-3.5 text-[13px] font-semibold text-muted-foreground">Allocation</TableHead>
+          </TableRow>
+        </TableHeader>
+        {groups.map((g) => (
+          <AccountGroup
+            key={g.account}
+            group={g}
+            editing={editing === g.account}
+            onEdit={() => setEditing(g.account)}
+            onEditDone={() => setEditing(null)}
+            onRename={rename}
+          />
+        ))}
+        <tfoot>
+          <TableRow className="border-0 font-bold hover:bg-transparent">
+            <TableCell className="px-6 py-4" colSpan={3}>Total</TableCell>
+            <TableCell className="px-6 py-4 text-right">{formatCents(total)}</TableCell>
+            <TableCell />
+          </TableRow>
+        </tfoot>
+      </Table>
+    </Card>
   )
 }
