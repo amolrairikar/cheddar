@@ -31,6 +31,7 @@ import {
   runBulk,
   signedValue,
   sortTransactions,
+  syncMessage,
   storedAmount,
   tabCounts,
   toDateString,
@@ -474,5 +475,33 @@ describe('runBulk', () => {
 
   it('handles no ids', async () => {
     expect(await runBulk([], async () => {})).toEqual({ ok: [], failed: [] })
+  })
+})
+
+describe('syncMessage', () => {
+  const tx = (uid: string) => ({ uid, result: { type: 'transaction' } })
+  const summary = { uid: 's', result: { type: 'position_summary' } }
+
+  it('counts transactions', () => {
+    expect(syncMessage({ parsed_count: 0, failed_count: 0, parsed: [] })).toBe('Synced 0 new transactions')
+    expect(syncMessage({ parsed_count: 1, failed_count: 0, parsed: [tx('1')] })).toBe('Synced 1 new transaction')
+    expect(syncMessage({ parsed_count: 3, failed_count: 0, parsed: [tx('1'), tx('2'), tx('3')] })).toBe(
+      'Synced 3 new transactions',
+    )
+  })
+
+  it('mentions failed emails', () => {
+    expect(syncMessage({ parsed_count: 2, failed_count: 1, parsed: [tx('1'), tx('2')] })).toBe(
+      'Synced 2 new transactions; 1 email could not be parsed',
+    )
+    expect(syncMessage({ parsed_count: 0, failed_count: 2, parsed: [] })).toBe(
+      'Synced 0 new transactions; 2 emails could not be parsed',
+    )
+  })
+
+  it('does not count position summaries', () => {
+    expect(syncMessage({ parsed_count: 2, failed_count: 0, parsed: [tx('1'), summary] })).toBe(
+      'Synced 1 new transaction',
+    )
   })
 })
