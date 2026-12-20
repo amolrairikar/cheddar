@@ -17,7 +17,28 @@ npm run dev      # development server
 npm run build    # type-check and build the static bundle
 npm run lint     # oxlint
 npm test         # vitest
+npm run e2e      # Playwright UI tests (see below)
 ```
+
+## End-to-end tests
+
+`e2e/` holds Playwright tests that drive the real UI in Chromium against the real API. They
+cover the Transactions and Investments pages and the sidebar, following the scenarios in
+`openspec/specs/ui-*`.
+
+```sh
+npm ci
+npx playwright install chromium   # once
+npm run e2e                       # headless; `npm run e2e:ui` for the Playwright UI
+```
+
+`playwright.config.ts` starts the API (`uv run uvicorn`, port 8100) in `e2e/.tmp/`, so its
+`cheddar.db` is a throwaway file and never your real database, and Vite on port 5174. Before every
+test, `e2e/seed.py` recreates that database with a fixed dataset (41 transactions in the default
+range, 3 outside it, 1 soft-deleted, and two investment accounts). The browser clock is pinned to
+2026-12-19 so the "last 30 days" range is stable. `POST /refresh` needs a mailbox, so the Sync
+tests mock it. Failures can be inspected with `npx playwright show-trace` (traces are kept on
+the first retry).
 
 ## Theme
 

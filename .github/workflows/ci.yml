@@ -98,3 +98,39 @@ jobs:
       # Runs `tsc -b` (type check) and then the Vite production build
       - name: Type-check and build
         run: npm run build
+
+  # Drives the real UI in Chromium (Playwright) against the real API and a freshly
+  # seeded throwaway database. POST /refresh is mocked, so no mailbox is needed.
+  e2e:
+    needs: ui
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install API dependencies
+        run: uv sync --locked
+
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: ui
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright tests
+        working-directory: ui
+        run: npm run e2e

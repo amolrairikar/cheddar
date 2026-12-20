@@ -127,7 +127,7 @@ export function TransactionsTable({
         </TableCell>
         <TableCell className="max-w-[18rem] min-w-40">
           <div className="flex items-center gap-2">
-            <span className="truncate font-medium">{t.merchant}</span>
+            <span data-testid="merchant" className="truncate font-medium">{t.merchant}</span>
             {t.notes && <StickyNote aria-label="Has notes" role="img" className="size-3.5 shrink-0 text-muted-foreground" />}
             {!t.reviewed && (
               <Badge variant="outline" className="shrink-0 border-cheddar-line/40 bg-cheddar-tint">
