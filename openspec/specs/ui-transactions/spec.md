@@ -1,0 +1,307 @@
+## Purpose
+
+Lets the user work through the transactions the app has collected: see which still need review, categorize, tag and annotate them, correct their details, add ones the email parser missed, and find any transaction by searching and filtering.
+
+## Requirements
+
+### Requirement: Transactions page
+The UI SHALL serve a Transactions page at the route `#transactions`. The page SHALL have the heading "Transactions", an "Add transaction" button, a toolbar, a table of transactions and a pagination footer. It SHALL NOT show summary tiles or descriptive subtext under the heading. The page SHALL load every active transaction and the category list from the API once when it opens, and SHALL perform all searching, filtering, sorting and pagination in the browser from that data. The page SHALL use a wider content area than the Investments page and the cheddar theme.
+
+#### Scenario: Page renders
+- **WHEN** a user opens `#transactions`
+- **THEN** the page shows the heading, the "Add transaction" button, the toolbar, the table and the pagination footer, with Transactions marked as current in the sidebar
+
+#### Scenario: Data loaded once
+- **WHEN** a user searches, filters, sorts or changes page
+- **THEN** no further request is made to list transactions
+
+### Requirement: Review tabs
+The page SHALL offer the tabs Needs review, Reviewed and All, exactly one selected at a time, with All selected when the page opens. Needs review SHALL list transactions that have not been marked reviewed, Reviewed SHALL list those that have, and All SHALL list both. Each tab SHALL show a count of the transactions that match the current search and filters, ignoring the tabs themselves, and the counts SHALL update as transactions are reviewed, edited, added or deleted.
+
+#### Scenario: Default tab
+- **WHEN** the page opens
+- **THEN** All is selected
+
+#### Scenario: Needs review tab
+- **WHEN** a user selects Needs review
+- **THEN** only transactions that have not been reviewed are listed
+
+#### Scenario: Counts follow filters
+- **WHEN** 5 of 12 matching transactions are unreviewed and a user searches for text that matches 3 transactions, 1 of them unreviewed
+- **THEN** the counts read Needs review 1, Reviewed 2 and All 3
+
+#### Scenario: Count updates after review
+- **WHEN** a user marks an unreviewed transaction reviewed
+- **THEN** the Needs review count drops by one and the Reviewed count rises by one
+
+### Requirement: Search
+The page SHALL have a search box spanning the full width of the first toolbar line. A transaction SHALL match a search when every whitespace-separated word of it appears, ignoring case, in the transaction's merchant, original merchant, notes, category, account name, tags or amount. An empty search SHALL match every transaction.
+
+#### Scenario: Search by merchant
+- **WHEN** a user types `uber`
+- **THEN** transactions whose merchant or original merchant contains `uber` in any letter case are listed
+
+#### Scenario: Search by note and tag
+- **WHEN** a user types `birthday` and a transaction has the note `Birthday dinner` and another has the tag `birthday`
+- **THEN** both are listed
+
+#### Scenario: Several words
+- **WHEN** a user types `uber transport`
+- **THEN** only transactions that match both words, in any of the searched fields, are listed
+
+### Requirement: Filters
+The second toolbar line SHALL offer a date-range control and selects for category, account, tag and type. A transaction SHALL be listed only when it satisfies every active filter. The category select SHALL list the categories from the API and an Uncategorized choice that matches transactions with no category. The account select SHALL list the accounts present in the loaded transactions, by the name shown for the account (its friendly name when set, otherwise its original name). The tag select SHALL list the tags present in the loaded transactions. The type select SHALL offer "Income & expenses" (no filter), Expenses and Income. The page SHALL NOT offer filtering by amount range. Each active filter other than the default date range, and each non-empty search, SHALL appear as a removable chip below the toolbar reading `Category: <name>`, `Account: <name>`, `Tag: #<tag>`, `Type: <Expense or Income>` or `Search: <text>`, a date chip when the date range is not the default, and a "Clear all" control that removes them all and restores the default date range. Changing a filter or search SHALL return the table to its first page.
+
+#### Scenario: Category filter and chip
+- **WHEN** a user selects the category Transport
+- **THEN** only transactions with category Transport are listed and a chip reads `Category: Transport`
+
+#### Scenario: Uncategorized
+- **WHEN** a user selects Uncategorized
+- **THEN** only transactions with no category are listed
+
+#### Scenario: Remove a chip
+- **WHEN** a user removes the chip `Tag: #work`
+- **THEN** the tag filter is cleared and the list updates
+
+#### Scenario: Clear all
+- **WHEN** a user has a search, a category filter and a custom date range and activates Clear all
+- **THEN** all chips disappear, the search box is empty and the date range is the last 30 days
+
+#### Scenario: Filters combine
+- **WHEN** a user selects category Dining and type Expenses
+- **THEN** only expense transactions in the Dining category are listed
+
+#### Scenario: Back to first page
+- **WHEN** a user is on page 3 and selects a category
+- **THEN** the table shows page 1 of the filtered list
+
+### Requirement: Date range filter
+The date-range control SHALL be a button showing only the selected dates, for example `Nov 20 – Dec 19, 2026`, or `All time` when no range is set. Activating it SHALL open a popover with the presets Last 7 days, Last 30 days, This month, Last month, This year and All time, and a calendar in which the user picks a start date and then an end date, in either order. The preset matching the current range SHALL be shown as selected in the popover. Choosing a preset or completing a custom range SHALL apply it and close the popover. The default range SHALL be the 30 days ending today, today and the other presets being computed from the current date. A transaction SHALL satisfy the filter when its date (its edited date if it has one, otherwise the date of its timestamp) is within the range, inclusive of both ends. The popover SHALL close on Escape or a click outside it.
+
+#### Scenario: Default range
+- **WHEN** the page opens on 19 December 2026
+- **THEN** the button reads `Nov 20 – Dec 19, 2026` and only transactions dated within that range are listed
+
+#### Scenario: Button shows dates only
+- **WHEN** the selected range is Last 30 days
+- **THEN** the button does not contain the words "Last 30 days", which appear only inside the open popover
+
+#### Scenario: Preset
+- **WHEN** a user opens the popover and chooses This year
+- **THEN** the range becomes 1 January to 31 December of the current year, the popover closes and the button shows those dates
+
+#### Scenario: Custom range
+- **WHEN** a user picks 5 Nov and then 12 Nov in the calendar
+- **THEN** the range becomes Nov 5 to Nov 12 and transactions dated on those days and between them are listed
+
+#### Scenario: Reverse order
+- **WHEN** a user picks 12 Nov and then 5 Nov
+- **THEN** the range is still Nov 5 to Nov 12
+
+#### Scenario: All time
+- **WHEN** a user chooses All time
+- **THEN** transactions of every date are listed and the button reads `All time`
+
+### Requirement: Transaction table
+The table SHALL list the transactions that match the tab, search and filters, sorted by date (newest first) by default, and SHALL let the user sort by merchant or amount by activating its column header, toggling the direction when the same header is activated again. When sorted by date, rows SHALL be grouped under day headings that show the day and the net amount of the group's rows on that page. Each row SHALL show a selection checkbox, a review-status control, the merchant (with the original merchant beneath it when the merchant has been edited, and a note indicator when the transaction has notes), a category pill showing the category name and its color from the category list (or an Uncategorized marker), the account name, up to two tags with a count of any more, and the amount. An amount SHALL be shown as a currency value without its stored sign, with a plus sign and green color for income and a minus sign and red color for an expense. A transaction's direction SHALL be its transaction type when it has one and otherwise the sign of its amount (negative is an expense). The account name SHALL be the friendly name when set, otherwise the original name. Activating a row SHALL open it in the detail panel.
+
+#### Scenario: Default order and grouping
+- **WHEN** the page opens with transactions on several days
+- **THEN** rows are grouped by day, newest day first, and each day heading shows the day and its net amount
+
+#### Scenario: Sort by amount
+- **WHEN** a user activates the Amount header twice
+- **THEN** rows are first ordered by one amount direction and then the other, without day groups
+
+#### Scenario: Amount direction from sign
+- **WHEN** a transaction has amount `-18.23` and no transaction type
+- **THEN** it is shown as `−$18.23` in red
+
+#### Scenario: Type overrides sign
+- **WHEN** a transaction has amount `-18.23` and transaction type Income
+- **THEN** it is shown as `+$18.23` in green
+
+#### Scenario: Edited merchant
+- **WHEN** a transaction's merchant was edited from `UBER * EATS PENDING` to `Uber Eats`
+- **THEN** its row shows `Uber Eats` with `UBER * EATS PENDING` beneath it
+
+#### Scenario: Category color
+- **WHEN** a transaction's category has a color in the category list
+- **THEN** its pill shows that color
+
+#### Scenario: Open a row
+- **WHEN** a user activates a row
+- **THEN** the detail panel opens for that transaction and the row is marked as active
+
+### Requirement: Review status
+Each row SHALL show whether its transaction has been reviewed. An unreviewed transaction SHALL show a yellow outlined dot with an empty fill, a small "Review" label beside the merchant and a light tint on the row. A reviewed transaction SHALL show a solid green dot containing a white check and no label or tint. Activating the dot SHALL toggle the transaction between reviewed and unreviewed without opening the panel. Every status control SHALL have an accessible name that says what activating it does.
+
+#### Scenario: Unreviewed row
+- **WHEN** a transaction has not been reviewed
+- **THEN** its row shows the outlined yellow dot, the "Review" label and the tint
+
+#### Scenario: Reviewed row
+- **WHEN** a transaction has been reviewed
+- **THEN** its row shows the solid green dot with a check and no "Review" label
+
+#### Scenario: Toggle from the table
+- **WHEN** a user activates the dot of an unreviewed transaction
+- **THEN** the transaction is saved as reviewed, the row changes to the reviewed look, and the panel does not open
+
+### Requirement: Pagination
+The table SHALL show 15 rows per page by default, and a footer SHALL show the range being shown and the total (for example `Showing 1–15 of 41`), previous and next controls, page numbers (with an ellipsis when there are more than seven pages) and a rows-per-page choice of 10, 15, 25 and 50. Changing the rows per page, the tab, the search, a filter or the sort order SHALL return the table to the first page. The footer SHALL be hidden when no transactions are listed. When the current page no longer exists, for example after the last row of it is deleted, the table SHALL show the last page that does.
+
+#### Scenario: Footer text
+- **WHEN** 41 transactions match and the first page is shown
+- **THEN** the footer reads `Showing 1–15 of 41` and offers three pages
+
+#### Scenario: Change rows per page
+- **WHEN** a user chooses 25 rows per page
+- **THEN** the first 25 matching transactions are shown and the footer reads `Showing 1–25 of 41`
+
+#### Scenario: Page vanishes
+- **WHEN** a user deletes the only row on the last page
+- **THEN** the table shows the new last page
+
+#### Scenario: Selecting rows
+- **WHEN** a user activates the header checkbox
+- **THEN** every row on the current page is selected and rows on other pages are not
+
+### Requirement: Bulk actions
+When one or more rows are selected, a bar SHALL show how many are selected and offer Mark reviewed, a Set category choice, an Add tag field with an Add control, Delete, and Cancel (which clears the selection). Each action SHALL apply to every selected transaction, SHALL report how many succeeded, and SHALL clear the selection. If some requests fail, the page SHALL keep the successful changes and report how many failed. Changing tab SHALL clear the selection.
+
+#### Scenario: Mark several reviewed
+- **WHEN** a user selects three unreviewed rows and activates Mark reviewed
+- **THEN** all three are saved as reviewed and a notice says `Marked 3 as reviewed`
+
+#### Scenario: Set category
+- **WHEN** a user selects two rows and chooses the category Health
+- **THEN** both transactions are saved with category Health
+
+#### Scenario: Add tag
+- **WHEN** a user selects two rows, types `trip` and activates Add
+- **THEN** both transactions gain the tag `trip` and keep their other tags
+
+#### Scenario: Partial failure
+- **WHEN** a bulk action succeeds for 2 of 3 transactions and fails for 1
+- **THEN** the 2 changes are kept and a notice says that 1 failed
+
+### Requirement: Transaction detail panel
+Activating a row SHALL open a detail panel beside the table on wide screens and as an overlay sheet on narrow screens, which can be closed with its close control or Escape. The panel SHALL show the transaction's merchant, amount and review status in its heading and offer editable merchant, amount (as a positive value), date and an Expense or Income choice; a category picker listing every category as a colored pill, the current one selected, with a "+ New" choice; a tag editor showing the tags as removable chips with a field where Enter or a comma adds a tag and Backspace in the empty field removes the last one, and suggestions of tags already used elsewhere; a notes field; a Source section; and buttons to mark the transaction reviewed (or reopen it) and to delete it. Text fields (merchant, amount, date and notes) SHALL be saved when they lose focus or Enter is pressed in them, and the other controls SHALL be saved when used. Saving an amount SHALL store it negative when the transaction's direction is expense and positive when it is income. An invalid amount or date SHALL not be saved and SHALL show an error beside the field. Choosing a category SHALL select it, and choosing the selected category again SHALL clear it. "+ New" SHALL let the user type a category name, create it through the category API and assign it; a name that already exists (ignoring case) SHALL assign the existing category instead. The Source section SHALL show the account name, the original merchant (or "Added manually") and the original amount, and a "Restore original" control, shown only when the merchant, amount or date differs from the original, SHALL set them back to the original values. Marking a transaction reviewed from the panel SHALL close the panel.
+
+#### Scenario: Edit merchant
+- **WHEN** a user changes the merchant and moves focus out of the field
+- **THEN** the change is saved, the row shows the new merchant with the original beneath it, and the original merchant shown in Source is unchanged
+
+#### Scenario: Invalid amount
+- **WHEN** a user clears the amount field and moves focus away
+- **THEN** nothing is saved, an error is shown beside the field and the previous amount is kept
+
+#### Scenario: Amount sign follows direction
+- **WHEN** a user edits the amount of an expense to `20.00`
+- **THEN** the saved amount is `-20.00` and the row shows `−$20.00`
+
+#### Scenario: Choose and clear category
+- **WHEN** a user chooses Dining and then chooses Dining again
+- **THEN** the transaction is saved with category Dining and then with no category
+
+#### Scenario: New category
+- **WHEN** a user chooses "+ New", types `Pets` and presses Enter
+- **THEN** the category `Pets` is created, assigned to the transaction and offered in every category list on the page
+
+#### Scenario: Existing category typed
+- **WHEN** a user chooses "+ New" and types `dining`
+- **THEN** no category is created and the transaction is assigned `Dining`
+
+#### Scenario: Tags
+- **WHEN** a user types `lunch` and presses Enter, then presses Backspace in the empty field
+- **THEN** the tag `lunch` is added and saved, then removed and saved
+
+#### Scenario: Notes
+- **WHEN** a user types a note and moves focus out of the notes field
+- **THEN** the note is saved and the row shows a note indicator
+
+#### Scenario: Restore original
+- **WHEN** a user activates "Restore original" on a transaction whose merchant and amount were edited
+- **THEN** the merchant and amount return to the original values and the control disappears
+
+#### Scenario: Mark reviewed closes the panel
+- **WHEN** a user has the panel open on an unreviewed transaction and activates "Mark reviewed"
+- **THEN** the transaction is saved as reviewed and the panel closes
+
+#### Scenario: Panel on a narrow screen
+- **WHEN** the page is narrow and a user opens a row
+- **THEN** the panel appears as an overlay that can be dismissed
+
+### Requirement: Add a transaction
+Activating "Add transaction" SHALL open the detail panel in add mode, showing the same fields as for an existing transaction (merchant, amount, date, Expense or Income choice, category, tags and notes) plus an account field, but not the status, Source or delete controls, and with "Add transaction" and Cancel buttons. The date SHALL default to today, the type to Expense and the account to the first account in the account list, which SHALL offer every account present in the loaded transactions and let the user type a new account name. Adding SHALL require a merchant and an amount greater than zero and SHALL otherwise show what is missing and create nothing. The amount SHALL be saved negative for an expense and positive for income. The new transaction SHALL be created through the API, SHALL start as needing review, SHALL be shown in the panel as an ordinary transaction once created, and SHALL appear in the table when it satisfies the current filters. Cancel and Escape SHALL discard the draft.
+
+#### Scenario: Add an expense
+- **WHEN** a user enters merchant `Corner Bakery`, amount `12.50`, category Dining and activates "Add transaction"
+- **THEN** a transaction is created with amount `-12.50`, type Expense and category Dining, a notice confirms it, and it needs review
+
+#### Scenario: Missing fields
+- **WHEN** a user activates "Add transaction" with no merchant
+- **THEN** nothing is created and a message asks for a merchant
+
+#### Scenario: Draft discarded
+- **WHEN** a user fills in the form and activates Cancel
+- **THEN** the panel closes and no transaction is created
+
+#### Scenario: Hidden by filters
+- **WHEN** a new transaction is dated outside the selected date range
+- **THEN** it is created but not listed, and the notice says it is hidden by the current filters
+
+### Requirement: Undo
+After editing a transaction in the panel, marking transactions reviewed, categorizing or tagging them in bulk, deleting transactions, or adding a transaction, the page SHALL show a notice with an Undo control for several seconds. Undoing an edit or a bulk change SHALL save the previous values. Undoing a delete SHALL restore the deleted transactions through the API with their values, tags and review status. Undoing an add SHALL delete the new transaction. Deleting a transaction, from the panel or in bulk, SHALL remove it from the table, and SHALL close the panel if it was open for it.
+
+#### Scenario: Undo a delete
+- **WHEN** a user deletes a transaction and activates Undo in the notice
+- **THEN** the transaction returns to the table with its tags, notes and review status as before
+
+#### Scenario: Undo a review
+- **WHEN** a user marks a transaction reviewed and activates Undo
+- **THEN** it needs review again
+
+#### Scenario: Undo an add
+- **WHEN** a user adds a transaction and activates Undo
+- **THEN** the transaction is removed from the table
+
+### Requirement: Loading, empty and error states
+While the transactions load, the page SHALL show a skeleton in place of the table. If loading fails, the page SHALL show an error message with a retry control that loads again. When the Needs review tab is selected, no filter or search is active and nothing needs review, the table area SHALL read "Inbox zero". When no transaction matches otherwise, it SHALL read "No matching transactions" with a control that clears the filters. When saving a change fails, the page SHALL show an error notice, keep the previous values and leave the transaction unchanged on screen.
+
+#### Scenario: Loading
+- **WHEN** the page has requested transactions and none have arrived
+- **THEN** a skeleton is shown
+
+#### Scenario: Load failure and retry
+- **WHEN** the API cannot be reached and a user activates retry after it recovers
+- **THEN** the transactions load and the table is shown
+
+#### Scenario: Inbox zero
+- **WHEN** every transaction has been reviewed, the Needs review tab is selected and no search or filter is active
+- **THEN** the table area reads "Inbox zero"
+
+#### Scenario: No matches
+- **WHEN** a search matches nothing
+- **THEN** the table area reads "No matching transactions" with a control that clears the search and filters
+
+#### Scenario: Save failure
+- **WHEN** a user marks a transaction reviewed and the request fails
+- **THEN** an error notice is shown and the row still looks unreviewed
+
+### Requirement: Accessibility of the Transactions page
+Tabs, filters, sort headers, row checkboxes, status dots, pagination controls and the panel's controls SHALL be keyboard-operable and have accessible names. Tabs SHALL expose their selected state, and the active row and the current page number SHALL be exposed as current. The panel SHALL return focus to the row it was opened from when it closes. Text SHALL have a contrast ratio of at least 4.5:1 against its background, and status SHALL NOT be conveyed by color alone: the review state SHALL also differ by shape (outline, check) and label, and income and expense SHALL also differ by sign.
+
+#### Scenario: Keyboard row selection
+- **WHEN** a user tabs to a row's checkbox and presses Space
+- **THEN** the row is selected
+
+#### Scenario: Focus returns
+- **WHEN** a user opens a row, then closes the panel with Escape
+- **THEN** focus returns to that row
+
+#### Scenario: Not color alone
+- **WHEN** a user views a reviewed and an unreviewed row without color
+- **THEN** the two are still distinguishable by the check, the outline and the "Review" label

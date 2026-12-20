@@ -1,5 +1,6 @@
 import { ArrowLeftRight, LayoutDashboard, TrendingUp, type LucideIcon } from 'lucide-react'
 import { Logo } from '@/components/Logo'
+import type { Route } from '@/lib/route'
 import {
   Sidebar,
   SidebarContent,
@@ -11,13 +12,13 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
 
-const NAV: { label: string; icon: LucideIcon; current?: boolean }[] = [
+const NAV: { label: string; icon: LucideIcon; route?: Route }[] = [
   { label: 'Dashboard', icon: LayoutDashboard },
-  { label: 'Transactions', icon: ArrowLeftRight },
-  { label: 'Investments', icon: TrendingUp, current: true },
+  { label: 'Transactions', icon: ArrowLeftRight, route: 'transactions' },
+  { label: 'Investments', icon: TrendingUp, route: 'investments' },
 ]
 
-export function AppSidebar() {
+export function AppSidebar({ route }: { route: Route }) {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
@@ -32,19 +33,28 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu aria-label="Main">
-              {NAV.map(({ label, icon: Icon, current }) => (
+              {NAV.map(({ label, icon: Icon, route: target }) => {
+                const current = target !== undefined && target === route
+                return (
                 <SidebarMenuItem key={label}>
                   <SidebarMenuButton
                     className="h-11 text-[15px]"
                     isActive={current}
                     tooltip={label}
-                    render={<a href="#" aria-current={current ? 'page' : undefined} />}
+                    render={
+                      <a
+                        href={target ? `#${target}` : '#'}
+                        aria-current={current ? 'page' : undefined}
+                        onClick={target ? undefined : (e) => e.preventDefault()}
+                      />
+                    }
                   >
                     <Icon />
                     <span>{label}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
-              ))}
+                )
+              })}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

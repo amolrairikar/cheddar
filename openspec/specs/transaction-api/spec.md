@@ -5,7 +5,7 @@ Lets a client list stored transactions and delete them reversibly by id, so mist
 ## Requirements
 
 ### Requirement: List transactions endpoint
-The system SHALL provide a `GET /transactions` endpoint that responds 200 with a JSON body containing a `transactions` list. By default the list SHALL contain only active (not deleted) transactions. When the query parameter `deleted=true` is given, the list SHALL contain only soft-deleted transactions instead. Each item SHALL contain the transaction `id`, `original_merchant`, `original_amount`, `merchant`, `amount`, `original_account_name`, `friendly_account_name`, `transaction_timestamp`, `category`, `transaction_type`, `tags` and `deleted_at` (empty for an active transaction). `merchant` and `amount` SHALL be the edited values when set and otherwise equal the original values. `friendly_account_name` SHALL be `null` when none is set. Items SHALL be ordered by `id`. The endpoint SHALL NOT require authentication.
+The system SHALL provide a `GET /transactions` endpoint that responds 200 with a JSON body containing a `transactions` list. By default the list SHALL contain only active (not deleted) transactions. When the query parameter `deleted=true` is given, the list SHALL contain only soft-deleted transactions instead. Each item SHALL contain the transaction `id`, `original_merchant`, `original_amount`, `merchant`, `amount`, `original_account_name`, `friendly_account_name`, `transaction_timestamp`, `transaction_date`, `category`, `transaction_type`, `tags`, `notes`, `reviewed`, `manual` and `deleted_at` (empty for an active transaction). `merchant` and `amount` SHALL be the edited values when set and otherwise equal the original values. `transaction_date` SHALL be the edited date when set and otherwise the UTC date (`YYYY-MM-DD`) of `transaction_timestamp`. `friendly_account_name` SHALL be `null` when none is set. `notes` SHALL be `null` when there are none. `reviewed` SHALL be `true` once the transaction has been marked reviewed and `false` otherwise. `manual` SHALL be `true` for a transaction created through `POST /transactions` and `false` for one parsed from an email. Items SHALL be ordered by `id`. The endpoint SHALL NOT require authentication.
 
 #### Scenario: Active transactions listed
 - **WHEN** the database holds two active transactions and one deleted transaction and a client sends `GET /transactions`
@@ -21,11 +21,15 @@ The system SHALL provide a `GET /transactions` endpoint that responds 200 with a
 
 #### Scenario: Unedited values
 - **WHEN** a transaction has never been edited
-- **THEN** its `merchant` and `amount` equal `original_merchant` and `original_amount`
+- **THEN** its `merchant` and `amount` equal `original_merchant` and `original_amount`, its `transaction_date` is the UTC date of `transaction_timestamp`, its `notes` is `null` and its `reviewed` is `false`
 
 #### Scenario: Account names
 - **WHEN** a transaction parsed for account `Chase 1234` has no friendly account name
 - **THEN** its list item has `original_account_name` `Chase 1234` and `friendly_account_name` `null`, and has no `account` key
+
+#### Scenario: Parsed and manual transactions
+- **WHEN** one transaction was parsed from an email and another was created with `POST /transactions`
+- **THEN** the first has `manual` `false` and the second has `manual` `true`
 
 #### Scenario: Empty database
 - **WHEN** no transactions are stored and a client sends `GET /transactions`
@@ -82,7 +86,7 @@ The system SHALL respond 422 to `DELETE /transactions` when the body is missing,
 - **THEN** the system responds 500 with a `detail` message and no transaction is marked deleted
 
 ### Requirement: Update transaction endpoint
-The system SHALL provide a `PATCH /transactions/{id}` endpoint that accepts a JSON object with any of `merchant`, `amount`, `category`, `transaction_type` and `tags`, changes only the fields present, and responds 200 with the updated transaction in the same form as a list item. `merchant` SHALL be a string, which may be empty. `amount` SHALL be a finite decimal of at most 20 digits, which may be zero, and SHALL be returned as a decimal string in plain notation. `category` SHALL be a non-blank string and `transaction_type` SHALL be `Income` or `Expense`. `tags` SHALL be a list of non-blank strings that replaces all of the transaction's tags. Surrounding whitespace SHALL be removed from `category` and tags, and a repeated tag SHALL be stored once. A `null` value SHALL revert `merchant` or `amount` to the original and SHALL clear `category` or `transaction_type`. An empty object SHALL change nothing. The endpoint SHALL NOT require authentication, and SHALL NOT wait for or be blocked by a refresh in progress.
+The system SHALL provide a `PATCH /transactions/{id}` endpoint that accepts a JSON object with any of `merchant`, `amount`, `category`, `transaction_type`, `tags`, `notes`, `transaction_date` and `reviewed`, changes only the fields present, and responds 200 with the updated transaction in the same form as a list item. `merchant` SHALL be a string, which may be empty. `amount` SHALL be a finite decimal of at most 20 digits, which may be zero, and SHALL be returned as a decimal string in plain notation. `category` SHALL be the name of an existing category, matched ignoring case, and SHALL be stored and returned with the category's own spelling. `transaction_type` SHALL be `Income` or `Expense`. `tags` SHALL be a list of non-blank strings that replaces all of the transaction's tags. `notes` SHALL be a string of at most 2000 characters. `transaction_date` SHALL be a valid `YYYY-MM-DD` date. `reviewed` SHALL be `true` to mark the transaction reviewed or `false` to return it to needing review. Surrounding whitespace SHALL be removed from `category`, tags and `notes`, and a repeated tag SHALL be stored once. A `null` value SHALL revert `merchant`, `amount` or `transaction_date` to the original and SHALL clear `category`, `transaction_type` or `notes`; a `notes` value that is empty after trimming SHALL also clear the notes. An empty object SHALL change nothing. The endpoint SHALL NOT require authentication, and SHALL NOT wait for or be blocked by a refresh in progress.
 
 #### Scenario: Fields updated
 - **WHEN** a client sends `PATCH /transactions/1` with `{"category": "Travel", "transaction_type": "Expense", "tags": ["work"]}`
@@ -96,6 +100,10 @@ The system SHALL provide a `PATCH /transactions/{id}` endpoint that accepts a JS
 - **WHEN** an edited and categorized transaction is patched with `{"merchant": null, "category": null}`
 - **THEN** `merchant` equals `original_merchant` and `category` is `null`
 
+#### Scenario: Category spelling follows the list
+- **WHEN** category `Travel` exists and a client sends `{"category": "  travel "}`
+- **THEN** the transaction's `category` is `Travel`
+
 #### Scenario: Tags replaced
 - **WHEN** a transaction tagged `a` and `b` is patched with `{"tags": [" c ", "c"]}`
 - **THEN** its only tag is `c`
@@ -103,6 +111,22 @@ The system SHALL provide a `PATCH /transactions/{id}` endpoint that accepts a JS
 #### Scenario: Tags cleared
 - **WHEN** a client sends `{"tags": []}`
 - **THEN** the transaction has no tags
+
+#### Scenario: Marked reviewed
+- **WHEN** a client sends `{"reviewed": true}` for an unreviewed transaction
+- **THEN** the system responds 200 with `reviewed` `true`, and sending `{"reviewed": false}` afterwards returns it to `false`
+
+#### Scenario: Notes set and cleared
+- **WHEN** a client sends `{"notes": "  Birthday dinner  "}` and later `{"notes": null}`
+- **THEN** `notes` is first `Birthday dinner` and then `null`
+
+#### Scenario: Blank notes cleared
+- **WHEN** a client sends `{"notes": "   "}` for a transaction that has notes
+- **THEN** `notes` is `null`
+
+#### Scenario: Date edited and reverted
+- **WHEN** a transaction timestamped `2026-12-01T23:30:00+00:00` is patched with `{"transaction_date": "2026-11-30"}` and later with `{"transaction_date": null}`
+- **THEN** `transaction_date` is first `2026-11-30` and then `2026-12-01`, and `transaction_timestamp` is unchanged throughout
 
 #### Scenario: Empty object
 - **WHEN** a client sends `{}` for an active transaction
@@ -113,7 +137,7 @@ The system SHALL provide a `PATCH /transactions/{id}` endpoint that accepts a JS
 - **THEN** the system does not respond 409 and processes the update
 
 ### Requirement: Protected fields and update errors
-The system SHALL respond 422 to an update, without changing anything, when the body is missing or is not a JSON object, when it contains any field other than those the update endpoint accepts (including `id`, `original_merchant`, `original_amount`, `transaction_timestamp`, `original_account_name`, `friendly_account_name` and `deleted_at`), when a value is invalid (including `null` for `tags`), or when the path id is not a positive integer that the database can hold. It SHALL respond 404 with `detail` `transaction not found` when no active transaction has the id, including when the transaction is deleted. It SHALL respond 500 with a `detail` message when the database fails, leaving the transaction unchanged.
+The system SHALL respond 422 to an update, without changing anything, when the body is missing or is not a JSON object, when it contains any field other than those the update endpoint accepts (including `id`, `original_merchant`, `original_amount`, `transaction_timestamp`, `original_account_name`, `friendly_account_name`, `manual` and `deleted_at`), when a value is invalid (including `null` for `tags` or `reviewed`, a `notes` value over 2000 characters, a `transaction_date` that is not a valid `YYYY-MM-DD` date, and a `category` that is blank or is not an existing category), or when the path id is not a positive integer that the database can hold. It SHALL respond 404 with `detail` `transaction not found` when no active transaction has the id, including when the transaction is deleted. It SHALL respond 500 with a `detail` message when the database fails, leaving the transaction unchanged.
 
 #### Scenario: Protected field rejected
 - **WHEN** a client sends `{"category": "Travel", "original_account_name": "Other"}`
@@ -124,7 +148,11 @@ The system SHALL respond 422 to an update, without changing anything, when the b
 - **THEN** the system responds 422 and nothing is changed
 
 #### Scenario: Invalid value
-- **WHEN** a client sends `{"transaction_type": "Transfer"}`, `{"amount": "abc"}`, `{"category": "  "}` or `{"tags": null}`
+- **WHEN** a client sends `{"transaction_type": "Transfer"}`, `{"amount": "abc"}`, `{"category": "  "}`, `{"tags": null}`, `{"reviewed": null}` or `{"transaction_date": "2026-02-30"}`
+- **THEN** the system responds 422 and nothing is changed
+
+#### Scenario: Unknown category
+- **WHEN** no category `Hobbies` exists and a client sends `{"category": "Hobbies"}`
 - **THEN** the system responds 422 and nothing is changed
 
 #### Scenario: Oversized amount
@@ -144,11 +172,15 @@ The system SHALL respond 422 to an update, without changing anything, when the b
 - **THEN** the system responds 500 with a `detail` message and nothing is changed
 
 ### Requirement: List transaction filters
-`GET /transactions` SHALL accept the optional query parameters `start_date`, `end_date`, `merchant`, `category`, `original_account_name`, `tag` and `transaction_type`, and SHALL list only transactions that satisfy every parameter given, including the `deleted` selection. `start_date` and `end_date` are `YYYY-MM-DD` dates that bound, inclusively, the UTC date of the transaction timestamp, and either MAY be given alone. The other parameters MAY be repeated, and a transaction satisfies a repeated parameter when it matches any of its values. `merchant` SHALL match when the transaction's current merchant (edited, otherwise original) contains the value. `category`, `original_account_name` and `tag` SHALL match the whole value, and `tag` matches when any of the transaction's tags does. All text matching SHALL ignore case, including for non-ASCII letters, and SHALL treat every character literally. `transaction_type` SHALL be `Income` or `Expense`. A matching transaction SHALL be listed once, in `id` order, with all its tags.
+`GET /transactions` SHALL accept the optional query parameters `start_date`, `end_date`, `merchant`, `category`, `original_account_name`, `tag` and `transaction_type`, and SHALL list only transactions that satisfy every parameter given, including the `deleted` selection. `start_date` and `end_date` are `YYYY-MM-DD` dates that bound, inclusively, the transaction's `transaction_date` (the edited date when set, otherwise the UTC date of the timestamp), and either MAY be given alone. The other parameters MAY be repeated, and a transaction satisfies a repeated parameter when it matches any of its values. `merchant` SHALL match when the transaction's current merchant (edited, otherwise original) contains the value. `category`, `original_account_name` and `tag` SHALL match the whole value, and `tag` matches when any of the transaction's tags does. All text matching SHALL ignore case, including for non-ASCII letters, and SHALL treat every character literally. `transaction_type` SHALL be `Income` or `Expense`. A matching transaction SHALL be listed once, in `id` order, with all its tags.
 
 #### Scenario: Date range is inclusive
 - **WHEN** a client sends `start_date=2026-10-01&end_date=2026-10-31`
-- **THEN** transactions timestamped from the start of 1 October to the end of 31 October UTC are listed and others are not
+- **THEN** transactions dated from 1 October to 31 October are listed and others are not
+
+#### Scenario: Edited date used
+- **WHEN** a transaction timestamped `2026-11-01T02:00:00+00:00` has the edited date `2026-10-31` and a client sends `end_date=2026-10-31`
+- **THEN** it is listed, and `start_date=2026-11-01` does not list it
 
 #### Scenario: Merchant substring
 - **WHEN** a client sends `merchant=uber` and a transaction's merchant is `UBER *TRIP`
@@ -188,3 +220,57 @@ The system SHALL respond 422 to `GET /transactions` when a date is not a valid `
 #### Scenario: Reversed range
 - **WHEN** a client sends `start_date=2026-11-02&end_date=2026-11-01`
 - **THEN** the system responds 422 with `detail` `start_date must not be after end_date`
+
+### Requirement: Create transaction endpoint
+The system SHALL provide a `POST /transactions` endpoint that creates a transaction by hand and responds 201 with it in the same form as a list item. The body SHALL be a JSON object with the required fields `merchant`, `amount`, `transaction_type`, `transaction_date` and `account`, and the optional fields `category`, `tags` and `notes`. `merchant` and `account` SHALL be strings that are non-blank after surrounding whitespace is removed. `amount` SHALL be a finite decimal of at most 20 digits. `transaction_type` SHALL be `Income` or `Expense`. `transaction_date` SHALL be a valid `YYYY-MM-DD` date. `category`, `tags` and `notes` SHALL follow the rules of the update endpoint, and a missing `category` or `notes` SHALL leave it empty. The new transaction SHALL have `manual` `true`, `reviewed` `false` and no deletion time, SHALL use the given merchant, amount and account as its original merchant, original amount and original account name, SHALL have no friendly account name, and SHALL have a `transaction_timestamp` of midnight UTC on `transaction_date`. A transaction created this way SHALL NOT be changed or removed by a refresh. The system SHALL respond 422, creating nothing, when the body is missing or is not a JSON object, lacks a required field, contains any other field, or holds an invalid value, including a `category` that is not an existing category. It SHALL respond 500 with a `detail` message when the database fails, creating nothing. The endpoint SHALL NOT require authentication, and SHALL NOT wait for or be blocked by a refresh in progress.
+
+#### Scenario: Transaction created
+- **WHEN** a client sends `POST /transactions` with `{"merchant": "Corner Bakery", "amount": "12.50", "transaction_type": "Expense", "transaction_date": "2026-12-19", "account": "Chase Sapphire", "category": "Dining", "tags": ["lunch"], "notes": "With Sam"}`
+- **THEN** the system responds 201 with a new `id`, those values, `manual` `true`, `reviewed` `false`, `transaction_timestamp` `2026-12-19T00:00:00+00:00`, `original_merchant` `Corner Bakery`, `original_amount` `12.50` and `original_account_name` `Chase Sapphire`, and it appears in `GET /transactions`
+
+#### Scenario: Optional fields omitted
+- **WHEN** a client sends only the required fields
+- **THEN** the system responds 201 with `category` `null`, no tags and `notes` `null`
+
+#### Scenario: Created transaction survives a refresh
+- **WHEN** a transaction was created by hand and a refresh then stores new transactions
+- **THEN** the created transaction is unchanged and still listed
+
+#### Scenario: Missing required field
+- **WHEN** a client sends a body without `account`
+- **THEN** the system responds 422 and nothing is created
+
+#### Scenario: Invalid value
+- **WHEN** a client sends a blank `merchant`, an `amount` of `abc`, a `transaction_type` of `Transfer`, a `transaction_date` of `19/12/2026`, an unknown `category`, or an extra field such as `reviewed`
+- **THEN** the system responds 422 and nothing is created
+
+#### Scenario: Database failure on create
+- **WHEN** the database fails while creating a transaction
+- **THEN** the system responds 500 with a `detail` message and nothing is created
+
+### Requirement: Restore transactions endpoint
+The system SHALL provide a `POST /transactions/restore` endpoint that accepts a JSON body `{"ids": [<integer>, ...]}` and makes each listed soft-deleted transaction active again. It SHALL respond 200 with a JSON body containing `restored`, the ids that were restored, and `not_found`, the requested ids that were not restored because no such transaction exists or it is not deleted. A restored transaction SHALL have no deletion time and SHALL keep all its other values and tags, and SHALL appear in the default transaction list again. An id that appears more than once in the request SHALL be reported once. An empty `ids` list SHALL succeed with both result lists empty. The system SHALL respond 422 when the body is missing, is not valid JSON, lacks `ids`, or holds an `ids` value that is not a list of integers, and SHALL respond 500 with a `detail` message when the database fails, restoring nothing. The endpoint SHALL NOT require authentication, and SHALL NOT wait for or be blocked by a refresh in progress.
+
+#### Scenario: Transactions restored
+- **WHEN** transactions 1 and 2 are deleted and a client sends `POST /transactions/restore` with `{"ids": [1, 2]}`
+- **THEN** the system responds 200 with `restored` `[1, 2]` and `not_found` `[]`, and both appear in `GET /transactions` with their original values, edits and tags
+
+#### Scenario: Active or unknown id
+- **WHEN** transaction 1 is active, no transaction 9999 exists, and a client sends `{"ids": [1, 9999]}`
+- **THEN** the system responds 200 with `restored` `[]` and `not_found` `[1, 9999]`
+
+#### Scenario: Duplicate ids in request
+- **WHEN** a client sends `{"ids": [1, 1]}` and transaction 1 is deleted
+- **THEN** the system responds 200 with `restored` `[1]` and `not_found` `[]`
+
+#### Scenario: Empty id list
+- **WHEN** a client sends `{"ids": []}`
+- **THEN** the system responds 200 with `restored` `[]` and `not_found` `[]`
+
+#### Scenario: Invalid body
+- **WHEN** a client sends `{"ids": ["a"]}` or `{}`
+- **THEN** the system responds 422 and no transaction is changed
+
+#### Scenario: Database failure on restore
+- **WHEN** the database fails while restoring
+- **THEN** the system responds 500 with a `detail` message and no transaction is restored

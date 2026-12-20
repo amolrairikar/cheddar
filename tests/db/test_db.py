@@ -87,8 +87,9 @@ def test_identical_details_from_different_emails_both_stored(conn):
 
 
 def test_missing_source_email_id_rejected(conn):
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(ValueError, match="source email id"):
         db.save_transaction(conn, tx(), None)  # ty: ignore[invalid-argument-type]
+    assert rows(conn, "SELECT count(*) FROM transactions") == [(0,)]
 
 
 def test_positions_saved_without_balance(conn):
@@ -139,7 +140,7 @@ def test_tags_multiple_unique_and_cascade(conn):
 def test_failed_save_rolls_back(tmp_path):
     path = str(tmp_path / "t.db")
     with closing(db.connect(path)) as c:
-        with pytest.raises(sqlite3.IntegrityError), c:
+        with pytest.raises(ValueError), c:
             db.save_transaction(c, tx(), "<a@x>")
             db.save_transaction(c, tx(), "<b@x>")
             db.save_transaction(c, tx(), None)  # ty: ignore[invalid-argument-type]
@@ -314,7 +315,7 @@ def test_update_missing_or_deleted_returns_none(conn):
     seed(conn, 1)
     assert db.update_transaction(conn, 9, {"tags": ["a"]}) is None
     db.soft_delete_transactions(conn, [1])
-    assert db.update_transaction(conn, 1, {"category": "X", "tags": ["a"]}) is None
+    assert db.update_transaction(conn, 1, {"category": "Travel", "tags": ["a"]}) is None
     assert rows(conn, "SELECT category FROM transactions") == [(None,)]
     assert rows(conn, "SELECT count(*) FROM transaction_tags") == [(0,)]
 
@@ -329,7 +330,7 @@ def test_update_rejects_protected_columns(conn):
 def test_resaving_same_email_keeps_edits(conn):
     seed(conn, 1)
     edited = db.update_transaction(
-        conn, 1, {"merchant": "New", "amount": "1", "category": "C",
+        conn, 1, {"merchant": "New", "amount": "1", "category": "Travel",
                   "transaction_type": "Income", "tags": ["t"]})
     db.save_transaction(conn, tx(merchant="Reimported"), "<0@x>")
     assert db.list_transactions(conn, deleted=False) == [edited]
@@ -348,6 +349,7 @@ def test_filter_dates_are_inclusive_utc_days(conn):
 def test_filter_text_ignores_case_beyond_ascii_and_is_literal(conn):
     db.save_transaction(conn, tx(merchant="CAFÉ 100%_OFF", account="Épargne"), "<a@x>")
     db.save_transaction(conn, tx(merchant="Cafe 100 XOFF"), "<b@x>")
+    db.create_category(conn, "Straße", None)
     db.update_transaction(conn, 1, {"category": "Straße", "tags": ["Été"]})
     assert ids(conn, merchants=["café"]) == [1]
     assert ids(conn, merchants=["%_"]) == [1]
@@ -521,3 +523,320 @@ def test_friendly_name_survives_position_resave(conn):
     save_positions(conn, position("A", "VTI", "2026-11-20T21:00:00+00:00", price="11.00"),
                    position("A", "VXUS", "2026-11-25T21:00:00+00:00"))
     assert friendly_names(conn) == {"A": "Roth IRA"}
+
+
+# ---- review status, notes, edited date, manual transactions, categories ----
+
+
+PRE_REVIEW_SCHEMA = """
+CREATE TABLE transactions (
+    id INTEGER PRIMARY KEY,
+    source_email_id TEXT NOT NULL UNIQUE,
+    original_merchant TEXT NOT NULL,
+    original_amount TEXT NOT NULL,
+    original_account_name TEXT NOT NULL,
+    transaction_timestamp TEXT NOT NULL,
+    category TEXT,
+    transaction_type TEXT CHECK (transaction_type IN ('Income', 'Expense')),
+    deleted_at TEXT,
+    merchant TEXT,
+    amount TEXT,
+    friendly_account_name TEXT
+);
+CREATE TABLE transaction_tags (
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL,
+    PRIMARY KEY (transaction_id, tag)
+);
+"""
+
+
+def make_pre_review_db(path, *, orphan_tag=False):
+    """A database from before review status: required source email, tags, a deletion, edits."""
+    with closing(sqlite3.connect(path)) as old, old:
+        old.executescript(PRE_REVIEW_SCHEMA)
+        old.executemany(
+            "INSERT INTO transactions (id, source_email_id, original_merchant, original_amount,"
+            " original_account_name, transaction_timestamp, category, transaction_type,"
+            " deleted_at, merchant, amount, friendly_account_name)"
+            " VALUES (?, ?, 'M', '1.00', 'Chase 1234', '2026-10-29T22:01:51+00:00', ?, ?, ?, ?,"
+            " ?, ?)",
+            [(1, "<1@x>", "Gifts", "Expense", None, "Edited", "2.50", "Joint"),
+             (5, "<5@x>", None, None, "2026-11-02T00:00:00+00:00", None, None, None)],
+        )
+        old.executemany("INSERT INTO transaction_tags VALUES (?, ?)",
+                        [(1, "a"), (1, "b"), (5, "c")] + ([(99, "orphan")] if orphan_tag else []))
+
+
+def snapshot_transactions(path):
+    with closing(sqlite3.connect(path)) as c:
+        return (rows(c, "SELECT * FROM transactions ORDER BY id"),
+                rows(c, "SELECT * FROM transaction_tags ORDER BY transaction_id, tag"))
+
+
+def test_fresh_database_allows_many_transactions_without_source_email(conn):
+    for _ in range(2):
+        conn.execute("INSERT INTO transactions (original_merchant, original_amount,"
+                     " original_account_name, transaction_timestamp) VALUES ('M', '1', 'A', 'T')")
+    assert rows(conn, "SELECT count(*) FROM transactions WHERE source_email_id IS NULL") == [(2,)]
+    db.save_transaction(conn, tx(), "<a@x>")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO transactions (source_email_id, original_merchant,"
+                     " original_amount, original_account_name, transaction_timestamp)"
+                     " VALUES ('<a@x>', 'M', '1', 'A', 'T')")
+
+
+def test_older_database_gets_review_columns(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path)
+    with closing(db.connect(path)) as c:
+        columns = {r[1] for r in rows(c, "PRAGMA table_info(transactions)")}
+        assert {"reviewed_at", "notes", "transaction_date"} <= columns
+        items = db.list_transactions(c, deleted=False)
+    assert [(i["id"], i["reviewed"], i["notes"], i["transaction_date"], i["manual"])
+            for i in items] == [(1, False, None, "2026-10-29", False)]
+
+
+def test_rebuild_keeps_every_row_tag_and_value(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path)
+    with closing(db.connect(path)) as c:
+        assert rows(c, "PRAGMA foreign_keys") == [(1,)]
+        assert rows(c, "SELECT source_email_id, deleted_at, merchant, amount,"
+                       " friendly_account_name, category FROM transactions ORDER BY id") == [
+            ("<1@x>", None, "Edited", "2.50", "Joint", "Gifts"),
+            ("<5@x>", "2026-11-02T00:00:00+00:00", None, None, None, None)]
+        assert rows(c, "SELECT * FROM transaction_tags ORDER BY transaction_id, tag") == [
+            (1, "a"), (1, "b"), (5, "c")]
+        assert [i["id"] for i in db.list_transactions(c, deleted=True)] == [5]
+        notnull = {r[1]: r[3] for r in rows(c, "PRAGMA table_info(transactions)")}
+        assert notnull["source_email_id"] == 0
+        with c:  # a transaction without a source email can now be stored
+            c.execute("INSERT INTO transactions (original_merchant, original_amount,"
+                      " original_account_name, transaction_timestamp)"
+                      " VALUES ('M', '1', 'A', 'T')")
+    # deleting a rebuilt transaction still cascades to its tags
+    with closing(db.connect(path)) as c, c:
+        c.execute("DELETE FROM transactions WHERE id = 1")
+        assert rows(c, "SELECT count(*) FROM transaction_tags WHERE transaction_id = 1") == [(0,)]
+
+
+def test_rebuild_is_repeatable(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path)
+    with closing(db.connect(path)):
+        pass
+    before = snapshot_transactions(path)
+    with closing(db.connect(path)):
+        pass
+    assert snapshot_transactions(path) == before
+
+
+def test_failed_rebuild_leaves_old_table_and_tags(tmp_path, monkeypatch):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path)
+    before = snapshot_transactions(path)
+    monkeypatch.setattr(db, "_TRANSACTION_COLUMNS", (*db._TRANSACTION_COLUMNS, "bogus"))
+    raw = sqlite3.connect(path)
+    raw.execute("PRAGMA foreign_keys = ON")
+    with pytest.raises(sqlite3.OperationalError):
+        db._upgrade(raw)
+    assert rows(raw, "PRAGMA foreign_keys") == [(1,)]
+    assert not raw.in_transaction
+    notnull = {r[1]: r[3] for r in rows(raw, "PRAGMA table_info(transactions)")}
+    assert notnull["source_email_id"] == 1
+    raw.close()
+    assert [r[:3] for r in snapshot_transactions(path)[0]] == [r[:3] for r in before[0]]
+    assert snapshot_transactions(path)[1] == before[1]
+
+
+def test_rebuild_that_breaks_a_foreign_key_is_undone(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path, orphan_tag=True)
+    with pytest.raises(sqlite3.IntegrityError, match="foreign key"):
+        db.connect(path)
+    with closing(sqlite3.connect(path)) as c:
+        notnull = {r[1]: r[3] for r in rows(c, "PRAGMA table_info(transactions)")}
+        assert notnull["source_email_id"] == 1
+        assert rows(c, "SELECT count(*) FROM transaction_tags") == [(4,)]
+
+
+def test_rebuild_skipped_when_another_connection_already_did_it(tmp_path, monkeypatch):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path)
+    answers = iter([True, False])
+    monkeypatch.setattr(db, "_source_email_required", lambda conn: next(answers))
+    raw = sqlite3.connect(path)
+    db._allow_missing_source_email(raw)
+    assert not raw.in_transaction
+    assert rows(raw, "SELECT count(*) FROM transactions") == [(2,)]
+    raw.close()
+
+
+def test_default_categories_on_new_database(conn):
+    assert db.list_categories(conn) == sorted(
+        ({"name": n, "color": c} for n, c in db.DEFAULT_CATEGORIES),
+        key=lambda i: i["name"].casefold())
+    assert len(db.DEFAULT_CATEGORIES) == 11
+    assert all(c["color"].startswith("#") for c in db.list_categories(conn))
+
+
+def test_used_categories_are_added_on_open(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path)
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.executemany("UPDATE transactions SET category = ? WHERE id = ?",
+                        [("Pets", 1), ("pets", 5)])
+    with closing(db.connect(path)) as c:
+        found = [i for i in db.list_categories(c) if i["name"].casefold() == "pets"]
+        assert found == [{"name": "Pets", "color": None}]
+
+
+def test_customized_default_survives_reopen(tmp_path):
+    path = str(tmp_path / "t.db")
+    with closing(db.connect(path)) as c, c:
+        c.execute("UPDATE categories SET color = '#000000' WHERE name = 'Dining'")
+    with closing(db.connect(path)) as c:
+        assert {"name": "Dining", "color": "#000000"} in db.list_categories(c)
+
+
+def test_category_names_unique_ignoring_case(conn):
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO categories (name) VALUES ('travel')")
+
+
+def test_create_category(conn):
+    assert db.create_category(conn, "Pets", "#a35fb5") == {"name": "Pets", "color": "#a35fb5"}
+    assert db.create_category(conn, "Zoo", None) == {"name": "Zoo", "color": None}
+    names = [c["name"] for c in db.list_categories(conn)]
+    assert names == sorted(names, key=str.casefold)
+    assert "Pets" in names
+
+
+@pytest.mark.parametrize("name", ["travel", "TRAVEL", "Travel"])
+def test_create_category_rejects_duplicates_ignoring_case(conn, name):
+    with pytest.raises(db.DuplicateCategoryError):
+        db.create_category(conn, name, None)
+
+
+def test_create_category_rejects_non_ascii_duplicates(conn):
+    db.create_category(conn, "Café", None)
+    with pytest.raises(db.DuplicateCategoryError):
+        db.create_category(conn, "CAFÉ", None)
+
+
+def test_resolve_category_uses_list_spelling(conn):
+    assert db.resolve_category(conn, "bills & UTILITIES") == "Bills & Utilities"
+    with pytest.raises(db.UnknownCategoryError):
+        db.resolve_category(conn, "Hobbies")
+
+
+def test_new_transaction_needs_review_with_no_notes_or_date(conn):
+    seed(conn, 1)
+    [item] = db.list_transactions(conn, deleted=False)
+    assert (item["reviewed"], item["notes"], item["manual"]) == (False, None, False)
+    assert item["transaction_date"] == "2026-10-29"
+    assert rows(conn, "SELECT reviewed_at, notes, transaction_date FROM transactions") == [
+        (None, None, None)]
+
+
+def test_update_reviewed_notes_and_date(conn):
+    seed(conn, 1)
+    item = updated(conn, 1, {"reviewed": True, "notes": "Dinner",
+                                           "transaction_date": "2026-10-28"})
+    assert (item["reviewed"], item["notes"], item["transaction_date"]) == (
+        True, "Dinner", "2026-10-28")
+    assert item["transaction_timestamp"] == "2026-10-29T22:01:51+00:00"
+    [(stamp,)] = rows(conn, "SELECT reviewed_at FROM transactions")
+    assert stamp.endswith("+00:00")
+    item = updated(conn, 1, {"reviewed": False, "notes": None,
+                                           "transaction_date": None})
+    assert (item["reviewed"], item["notes"], item["transaction_date"]) == (
+        False, None, "2026-10-29")
+    assert rows(conn, "SELECT reviewed_at FROM transactions") == [(None,)]
+
+
+def test_update_category_uses_list_spelling_and_clears(conn):
+    seed(conn, 1)
+    assert updated(conn, 1, {"category": "travel"})["category"] == "Travel"
+    assert updated(conn, 1, {"category": None})["category"] is None
+
+
+def test_update_with_unknown_category_changes_nothing(conn):
+    seed(conn, 1)
+    db.update_transaction(conn, 1, {"tags": ["a"]})
+    with pytest.raises(db.UnknownCategoryError):
+        db.update_transaction(conn, 1, {"category": "Hobbies", "merchant": "X", "tags": ["z"],
+                                        "reviewed": True})
+    [item] = db.list_transactions(conn, deleted=False)
+    assert (item["category"], item["merchant"], item["tags"], item["reviewed"]) == (
+        None, "M0", ["a"], False)
+
+
+def test_date_filters_use_edited_date(conn):
+    db.save_transaction(conn, tx(timestamp="2026-11-01T02:00:00+00:00"), "<a@x>")
+    db.save_transaction(conn, tx(timestamp="2026-11-05T02:00:00+00:00"), "<b@x>")
+    db.update_transaction(conn, 1, {"transaction_date": "2026-10-31"})
+    assert ids(conn, end_date=Date(2026, 10, 31)) == [1]
+    assert ids(conn, start_date=Date(2026, 11, 1)) == [2]
+    db.update_transaction(conn, 1, {"transaction_date": None})
+    assert ids(conn, end_date=Date(2026, 10, 31)) == []
+
+
+def test_create_transaction(conn):
+    item = db.create_transaction(
+        conn, merchant="Corner Bakery", amount="12.50", transaction_type="Expense",
+        transaction_date="2026-12-19", account="Chase Sapphire", category="dining",
+        tags=["lunch", "lunch", "team"], notes="With Sam")
+    assert item == {
+        "id": 1, "original_merchant": "Corner Bakery", "original_amount": "12.50",
+        "merchant": "Corner Bakery", "amount": "12.50",
+        "original_account_name": "Chase Sapphire", "friendly_account_name": None,
+        "transaction_timestamp": "2026-12-19T00:00:00+00:00", "transaction_date": "2026-12-19",
+        "category": "Dining", "transaction_type": "Expense", "notes": "With Sam",
+        "reviewed": False, "manual": True, "deleted_at": None, "tags": ["lunch", "team"]}
+    assert rows(conn, "SELECT source_email_id FROM transactions") == [(None,)]
+
+
+def test_create_transaction_defaults_and_coexistence(conn):
+    kwargs = {"merchant": "M", "amount": "1", "transaction_type": "Income",
+              "transaction_date": "2026-12-01", "account": "A"}
+    first = db.create_transaction(conn, **kwargs)
+    second = db.create_transaction(conn, **kwargs)
+    assert (first["category"], first["notes"], first["tags"]) == (None, None, [])
+    assert [first["id"], second["id"]] == [1, 2]
+
+
+def test_create_transaction_with_unknown_category_adds_nothing(conn):
+    with pytest.raises(db.UnknownCategoryError):
+        db.create_transaction(conn, merchant="M", amount="1", transaction_type="Income",
+                              transaction_date="2026-12-01", account="A", category="Hobbies")
+    assert rows(conn, "SELECT count(*) FROM transactions") == [(0,)]
+
+
+def test_manual_transaction_survives_refresh(conn):
+    manual = db.create_transaction(conn, merchant="M", amount="1", transaction_type="Income",
+                                   transaction_date="2026-12-01", account="A")
+    seed(conn, 2)
+    assert db.list_transactions(conn, deleted=False)[0] == manual
+
+
+def test_resaving_same_email_keeps_review_notes_and_date(conn):
+    seed(conn, 1)
+    edited = db.update_transaction(conn, 1, {"reviewed": True, "notes": "n",
+                                             "transaction_date": "2026-10-01"})
+    db.save_transaction(conn, tx(merchant="Reimported"), "<0@x>")
+    assert db.list_transactions(conn, deleted=False) == [edited]
+
+
+def test_restore_transactions(conn):
+    seed(conn, 3)
+    db.update_transaction(conn, 1, {"tags": ["a"], "notes": "n", "reviewed": True})
+    before = db.list_transactions(conn, deleted=False)[0]
+    db.soft_delete_transactions(conn, [1, 2])
+    assert db.restore_transactions(conn, [1, 1, 3, 99]) == [1]
+    assert db.list_transactions(conn, deleted=False)[0] == before
+    assert ids(conn) == [1, 3]
+    assert db.restore_transactions(conn, [2, 2]) == [2]
+    assert db.restore_transactions(conn, []) == []
+    assert db.restore_transactions(conn, [2]) == []

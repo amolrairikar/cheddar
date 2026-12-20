@@ -1,0 +1,149 @@
+## MODIFIED Requirements
+
+### Requirement: Database location and creation
+The system SHALL store data in the SQLite database file `cheddar.db` in the API's working directory. No environment variable SHALL change the file's name or location. In the Compose stack the file SHALL be on the persistent database volume. If the file or its tables do not exist, the system SHALL create them automatically. Opening an existing database SHALL NOT remove or alter data already stored.
+
+#### Scenario: Default location
+- **WHEN** the API stores data
+- **THEN** the database is `cheddar.db` in its working directory
+
+#### Scenario: Custom location
+- **WHEN** `CHEDDAR_DB_PATH` is set to `/data/money.db`
+- **THEN** the database is still `cheddar.db` and `/data/money.db` is not created
+
+#### Scenario: Compose database location
+- **WHEN** the API stores data in the Compose stack
+- **THEN** the database is `/data/cheddar.db` on the persistent volume
+
+#### Scenario: First use creates tables
+- **WHEN** the database file does not exist and data is saved
+- **THEN** the file and the transaction, tag, category and investment position tables are created
+
+#### Scenario: Existing data preserved
+- **WHEN** the database already holds transactions and is opened again
+- **THEN** the existing rows are unchanged
+
+### Requirement: Transaction storage
+The system SHALL store each parsed transaction as one row with an original merchant (from `merchant`), original amount (from `amount`), original account name (from `account`), transaction timestamp (from `timestamp`), and the source email ID, which is the Message-ID of the email the transaction was parsed from (or the email's IMAP UID when the email has no Message-ID). The amount SHALL be stored without loss of precision. Saving a parsed transaction SHALL require a source email ID. A source email ID SHALL be unique across the transactions that have one: saving a transaction whose source email ID is already stored SHALL leave the stored row unchanged and SHALL NOT raise an error or add a row. A transaction created by hand has no source email ID, and any number of such transactions MAY be stored. Each stored transaction SHALL also have an empty category, an empty transaction type and an empty friendly account name. When set, the transaction type SHALL be either `Income` or `Expense`; the database SHALL reject any other value.
+
+#### Scenario: Transaction saved with mapped fields
+- **WHEN** a transaction with merchant `Trader Joe's`, amount `-23.45`, account `Chase 1234` and timestamp `2026-10-29T22:01:51+00:00` is saved
+- **THEN** one row holds original merchant `Trader Joe's`, original amount `-23.45`, original account name `Chase 1234`, no friendly account name and transaction timestamp `2026-10-29T22:01:51+00:00`
+
+#### Scenario: Source email ID stored
+- **WHEN** a transaction parsed from the email with Message-ID `<abc@mail.example.com>` is saved
+- **THEN** its row holds the source email ID `<abc@mail.example.com>`
+
+#### Scenario: Same email saved again
+- **WHEN** a transaction from the email with Message-ID `<abc@mail.example.com>` is saved, and another transaction with different values from the same email is saved afterwards
+- **THEN** one row exists for that source email ID, it holds the first transaction's values, and no error is raised
+
+#### Scenario: Different emails with identical details
+- **WHEN** two transactions with the same merchant, amount, account and timestamp come from two emails with different Message-IDs
+- **THEN** both are stored as separate rows
+
+#### Scenario: Missing source email ID rejected
+- **WHEN** a parsed transaction is saved without a source email ID
+- **THEN** it is rejected and no row is added
+
+#### Scenario: Transactions without a source email
+- **WHEN** two transactions created by hand are stored
+- **THEN** both rows exist and neither has a source email ID
+
+#### Scenario: Category and type start empty
+- **WHEN** a transaction is saved
+- **THEN** its category and transaction type are empty
+
+#### Scenario: Amount precision preserved
+- **WHEN** a transaction with amount `0.10` is saved and read back
+- **THEN** the amount is exactly `0.10`
+
+#### Scenario: Invalid transaction type rejected
+- **WHEN** a transaction's type is set to a value other than `Income` or `Expense`
+- **THEN** the database rejects the change
+
+#### Scenario: Valid transaction type accepted
+- **WHEN** a transaction's type is set to `Income`
+- **THEN** the change is stored
+
+### Requirement: In-place upgrade of existing databases
+Opening a database created before soft deletion, before merchant and amount editing, before account names were split into original and friendly, before review status, notes and edited dates, or before categories were stored SHALL add whatever is missing (the deletion marker, the edited merchant, the edited amount, the friendly account name, the review status, the notes, the edited date and the category list) and SHALL keep each transaction's stored account as its original account name, without removing or changing any stored data. Opening a database that requires a source email ID on every transaction SHALL relax that, keeping every transaction, its tags, its deletion time and its edits exactly as stored, so that transactions created by hand can be added. Transactions that had no deletion marker SHALL be active afterwards, existing deletion times SHALL be kept, transactions that could not previously hold edits SHALL have none, and every existing transaction SHALL need review and have no notes and no edited date. Opening an already upgraded database SHALL change nothing.
+
+#### Scenario: Older database upgraded
+- **WHEN** a database whose transactions have no deletion marker and that holds two transactions is opened
+- **THEN** both transactions are still stored with their original values and are active
+
+#### Scenario: Database without edit support upgraded
+- **WHEN** a database that has deletion markers but no edited values, holding one deleted transaction, is opened
+- **THEN** the transaction is still deleted with the same deletion time and has no edited values
+
+#### Scenario: Database with account column upgraded
+- **WHEN** a database whose transactions store the account under the name `account` and that holds a transaction for account `Chase 1234` is opened
+- **THEN** the transaction's original account name is `Chase 1234` and it has no friendly account name
+
+#### Scenario: Database without review support upgraded
+- **WHEN** a database that holds a transaction with no review status, notes or edited date is opened
+- **THEN** the transaction is still stored with its values, needs review, and has no notes and no edited date
+
+#### Scenario: Required source email ID relaxed
+- **WHEN** a database that requires a source email ID holds two transactions, one of them deleted and edited and with tags, and is opened
+- **THEN** both transactions keep their source email IDs, values, edits, deletion time and tags, and a transaction without a source email ID can then be stored
+
+#### Scenario: Upgrade is repeatable
+- **WHEN** an upgraded database is opened again
+- **THEN** it opens without error and its data is unchanged
+
+## ADDED Requirements
+
+### Requirement: Review status, notes and edited date
+The system SHALL allow a stored transaction to record that it has been reviewed, to hold free-text notes, and to hold an edited date separately from its transaction timestamp. A newly saved transaction SHALL need review and SHALL have no notes and no edited date. Marking a transaction reviewed SHALL record the UTC time it was marked, and returning it to needing review SHALL remove that time. Setting or clearing notes or the edited date SHALL NOT change the transaction timestamp or any other value. Saving another transaction from the same source email SHALL NOT change a transaction's review status, notes or edited date, and soft deletion and restoration SHALL NOT change them.
+
+#### Scenario: New transaction needs review
+- **WHEN** a transaction is saved
+- **THEN** it needs review, has no notes and has no edited date
+
+#### Scenario: Reviewed time recorded
+- **WHEN** a transaction is marked reviewed
+- **THEN** it records the UTC time it was marked, and returning it to needing review removes that time
+
+#### Scenario: Timestamp preserved
+- **WHEN** a transaction's edited date is set
+- **THEN** its transaction timestamp is unchanged
+
+#### Scenario: Survives re-import
+- **WHEN** a reviewed transaction with notes and an edited date is edited and a transaction from the same source email is saved again
+- **THEN** no row is added and its review status, notes and edited date are unchanged
+
+#### Scenario: Survives deletion
+- **WHEN** a reviewed transaction with notes is soft-deleted and later restored
+- **THEN** it is still reviewed and its notes are unchanged
+
+### Requirement: Categories storage
+The system SHALL store a list of categories, each a name with an optional `#rrggbb` color. Names SHALL be unique ignoring letter case. A new database SHALL hold the default categories Groceries, Dining, Transport, Shopping, Bills & Utilities, Entertainment, Health, Travel, Home, Income and Transfer, each with a color, and opening a database SHALL add any default that is missing without changing a category that is present. Opening a database SHALL also add every category assigned to a stored transaction, including deleted ones, that is not already in the list. A category SHALL NOT be removed or renamed by editing transactions, and a transaction's category SHALL keep its stored value if the list changes.
+
+#### Scenario: Defaults provided
+- **WHEN** a new database is opened
+- **THEN** it holds the eleven default categories, each with a color
+
+#### Scenario: Names unique ignoring case
+- **WHEN** a category `travel` is added while `Travel` exists
+- **THEN** the database rejects the addition
+
+#### Scenario: Used categories added on open
+- **WHEN** a database holds a transaction with category `Gifts`, which is not in the list, and is opened
+- **THEN** `Gifts` is in the list without a color
+
+#### Scenario: Customized default kept
+- **WHEN** the color of `Dining` was changed and the database is opened again
+- **THEN** `Dining` keeps its changed color
+
+### Requirement: Restoring deleted transactions
+The system SHALL support making a soft-deleted transaction active again by removing its deletion time. Restoring SHALL leave all the transaction's other values, tags and source email ID unchanged. Restoring an active transaction SHALL change nothing.
+
+#### Scenario: Transaction restored
+- **WHEN** a soft-deleted transaction with tags and edits is restored
+- **THEN** it has no deletion time and all its values, edits and tags are unchanged
+
+#### Scenario: Restoring an active transaction
+- **WHEN** an active transaction is restored
+- **THEN** nothing about it changes
