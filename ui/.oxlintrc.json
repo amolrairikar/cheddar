@@ -25,6 +25,14 @@
     },
     {
       "files": [
+        "e2e/**"
+      ],
+      "rules": {
+        "react/rules-of-hooks": "off"
+      }
+    },
+    {
+      "files": [
         "src/hooks/**"
       ],
       "rules": {

@@ -261,7 +261,11 @@ export function TransactionsPage() {
     setTransactions((cur) => cur.map((t) => (t.id === item.id ? item : t)))
 
   /** Save a change from the server's response; false (and an error notice) when it fails. */
-  const patchOne = async (id: number, patch: TransactionPatch, message = 'Saved changes'): Promise<boolean> => {
+  const patchOne = async (
+    id: number,
+    patch: TransactionPatch,
+    message: string | null = 'Saved changes',
+  ): Promise<boolean> => {
     const before = latest.current.byId.get(id)
     if (!before) return false
     try {
@@ -271,7 +275,9 @@ export function TransactionsPage() {
       toast.error('Could not save the change. Nothing was changed.')
       return false
     }
-    notify(message, async () => replace(await updateTransaction(id, inversePatch(before, patch))))
+    if (message !== null) {
+      notify(message, async () => replace(await updateTransaction(id, inversePatch(before, patch))))
+    }
     return true
   }
 
@@ -285,7 +291,7 @@ export function TransactionsPage() {
 
   const setReviewed = async (t: Transaction, reviewed: boolean) => {
     markPending(t.id, true)
-    const ok = await patchOne(t.id, { reviewed }, reviewed ? 'Marked as reviewed' : 'Marked as needing review')
+    const ok = await patchOne(t.id, { reviewed }, null)
     markPending(t.id, false)
     return ok
   }

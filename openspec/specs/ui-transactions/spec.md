@@ -254,11 +254,15 @@ Activating "Add transaction" SHALL open the detail panel in add mode, showing th
 - **THEN** it is created but not listed, and the notice says it is hidden by the current filters
 
 ### Requirement: Sync transactions
-Activating "Sync Transactions" SHALL ask the API to refresh from the mailbox (`POST /refresh`). While the request is in flight the button SHALL be disabled and show a spinner and the label "Syncing…", so only one sync can be started from the page. When the sync succeeds, the page SHALL show a notice stating how many new transactions were synced, adding how many emails could not be parsed when that number is above zero, with a close (x) control on its right side that dismisses it before it closes by itself, and SHALL then reload the transactions and the category list from the API and replace what is shown. The reload SHALL NOT show the loading skeleton, and SHALL NOT close an open detail panel, change the selected tab, filters, sort or page size, or clear the selection. When the API answers that a refresh is already in progress (409), the page SHALL show the notice "A sync is already in progress." When the sync fails for any other reason, the page SHALL show the error notice "Could not sync transactions." and SHALL leave the transactions on screen unchanged. In every case the button SHALL be enabled again once the request ends.
+Activating "Sync Transactions" SHALL ask the API to refresh from the mailbox (`POST /refresh`). While the request is in flight the button SHALL be disabled and show a spinner and the label "Syncing…", so only one sync can be started from the page. When the sync succeeds, the page SHALL show a notice stating how many new transactions were synced, adding how many emails could not be parsed when that number is above zero, with a close (x) control that sits wholly inside the notice's rectangle, on its right side, that shows a slightly darker background while hovered, like the page's other buttons, and dismisses the notice before it closes by itself, and SHALL then reload the transactions and the category list from the API and replace what is shown. The reload SHALL NOT show the loading skeleton, and SHALL NOT close an open detail panel, change the selected tab, filters, sort or page size, or clear the selection. When the API answers that a refresh is already in progress (409), the page SHALL show the notice "A sync is already in progress." When the sync fails for any other reason, the page SHALL show the error notice "Could not sync transactions." and SHALL leave the transactions on screen unchanged. In every case the button SHALL be enabled again once the request ends.
 
 #### Scenario: Sync finds new transactions
 - **WHEN** a user activates "Sync Transactions" and the API reports 3 parsed transactions and 0 failed emails
 - **THEN** a notice reads "Synced 3 new transactions", the transactions are reloaded and the new ones are listed when they satisfy the current filters
+
+#### Scenario: Close control is inside the notice
+- **WHEN** the sync notice is showing
+- **THEN** its close control lies entirely within the notice's bounds, on the right side
 
 #### Scenario: Dismiss the notice
 - **WHEN** the sync notice is showing and a user activates its close control
@@ -289,19 +293,23 @@ Activating "Sync Transactions" SHALL ask the API to refresh from the mailbox (`P
 - **THEN** an error notice reads "Could not sync transactions.", the list is unchanged and the button is enabled again
 
 ### Requirement: Undo
-After editing a transaction in the panel, marking transactions reviewed, categorizing or tagging them in bulk, deleting transactions, or adding a transaction, the page SHALL show a notice with an Undo control for several seconds. Undoing an edit or a bulk change SHALL save the previous values. Undoing a delete SHALL restore the deleted transactions through the API with their values, tags and review status. Undoing an add SHALL delete the new transaction. Deleting a transaction, from the panel or in bulk, SHALL remove it from the table, and SHALL close the panel if it was open for it.
+After editing a transaction in the panel, categorizing or tagging transactions in bulk, marking several transactions reviewed in bulk, deleting transactions, or adding a transaction, the page SHALL show a notice with an Undo control for several seconds. Marking a single transaction reviewed or unreviewed, from its row or from the panel, SHALL NOT show a notice. Undoing an edit or a bulk change SHALL save the previous values. Undoing a delete SHALL restore the deleted transactions through the API with their values, tags and review status. Undoing an add SHALL delete the new transaction. Deleting a transaction, from the panel or in bulk, SHALL remove it from the table, and SHALL close the panel if it was open for it.
 
 #### Scenario: Undo a delete
 - **WHEN** a user deletes a transaction and activates Undo in the notice
 - **THEN** the transaction returns to the table with its tags, notes and review status as before
 
 #### Scenario: Undo a review
-- **WHEN** a user marks a transaction reviewed and activates Undo
-- **THEN** it needs review again
+- **WHEN** a user marks several selected transactions reviewed in bulk and activates Undo
+- **THEN** they all need review again
 
 #### Scenario: Undo an add
 - **WHEN** a user adds a transaction and activates Undo
 - **THEN** the transaction is removed from the table
+
+#### Scenario: Single review toggle shows no notice
+- **WHEN** a user marks one transaction reviewed or unreviewed from its row dot or from the panel and the save succeeds
+- **THEN** the row changes to its new look and no notice is shown
 
 ### Requirement: Loading, empty and error states
 While the transactions load, the page SHALL show a skeleton in place of the table. If loading fails, the page SHALL show an error message with a retry control that loads again. When the Needs review tab is selected, no filter or search is active and nothing needs review, the table area SHALL read "Inbox zero". When no transaction matches otherwise, it SHALL read "No matching transactions" with a control that clears the filters. When saving a change fails, the page SHALL show an error notice, keep the previous values and leave the transaction unchanged on screen.

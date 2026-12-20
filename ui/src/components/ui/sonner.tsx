@@ -33,9 +33,12 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }
       toastOptions={{
         classNames: {
-          toast: "cn-toast",
-          // Sonner puts the close button at the top left; move it to the right.
-          closeButton: "!right-0 !left-auto translate-x-1/3 -translate-y-1/3",
+          // Leave room on the right so text never runs under the close button.
+          toast: "cn-toast has-[[data-close-button]]:pr-10",
+          // Sonner puts the close button at the top left, straddling the corner;
+          // pin it inside the notice on the right, vertically centered.
+          closeButton:
+            "!right-3 !left-auto !top-1/2 !-translate-y-1/2 !translate-x-0 !transform-none !border-0 !bg-transparent hover:!bg-muted",
         },
       }}
       {...props}

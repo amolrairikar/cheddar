@@ -41,12 +41,6 @@ Set these in `.env` (or the shell that runs `docker compose`).
 | `CHEDDAR_API_PORT` | No | `8000`. The host port the API is published on. |
 | `CHEDDAR_UI_PORT` | No | `3000`. The host port the UI is published on. |
 
-## API documentation
-The running API serves its own reference: interactive docs at http://127.0.0.1:8000/docs, [ReDoc](http://127.0.0.1:8000/redoc) at `/redoc`, and the OpenAPI schema at `/openapi.json`.
-
-## UI development
-The UI is a React + TypeScript app built with Vite in `ui/`. Run it without Docker with `cd ui && npm install && npm run dev`.
-
 # Supported Email Apps
 Any email providers that takes a username/password over IMAP. These include:
 - GMail
