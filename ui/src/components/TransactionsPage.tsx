@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { AddPanel, EditPanel } from '@/components/TransactionPanel'
 import { BulkBar } from '@/components/BulkBar'
@@ -34,6 +34,8 @@ import {
   runBulk,
   sameRange,
   sortTransactions,
+  syncMessage,
+  syncTransactions,
   tabCounts,
   toDateString,
   updateTransaction,
@@ -69,10 +71,11 @@ function isTyping(target: EventTarget | null): boolean {
   )
 }
 
-function notify(message: string, undo?: () => Promise<void>) {
+function notify(message: string, undo?: () => Promise<void>, closeButton = false) {
   toast.dismiss()
   toast(message, {
     duration: 8000,
+    closeButton,
     action: undo
       ? {
           label: 'Undo',
@@ -132,6 +135,7 @@ export function TransactionsPage() {
   const [panel, setPanel] = useState<Panel>(null)
   const [pending, setPending] = useState<Set<number>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [syncing, setSyncing] = useState(false)
 
   const searchRef = useRef<HTMLInputElement>(null)
   const wide = useMediaQuery('(min-width: 1100px)')
@@ -156,6 +160,34 @@ export function TransactionsPage() {
   const retry = () => {
     setStatus('loading')
     setAttempt((n) => n + 1)
+  }
+
+  /** Refresh from the mailbox, then swap in the latest data without the loading skeleton. */
+  const sync = async () => {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      let result
+      try {
+        result = await syncTransactions()
+      } catch (error) {
+        console.error(error)
+        if (error instanceof ApiError && error.status === 409) notify('A sync is already in progress.')
+        else toast.error('Could not sync transactions.')
+        return
+      }
+      try {
+        const [loaded, cats] = await Promise.all([fetchTransactions(), fetchCategories()])
+        setTransactions(loaded)
+        setCategories(cats)
+        notify(syncMessage(result), undefined, true)
+      } catch (error) {
+        console.error(error)
+        toast.error('Synced, but the list could not be refreshed.')
+      }
+    } finally {
+      setSyncing(false)
+    }
   }
 
   // ------------------------------------------------------------ derived view
@@ -488,10 +520,16 @@ export function TransactionsPage() {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Transactions</h1>
-        <Button onClick={() => setPanel({ kind: 'add' })}>
-          <Plus aria-hidden />
-          Add transaction
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => void sync()} disabled={syncing}>
+            <RefreshCw aria-hidden className={syncing ? 'animate-spin' : undefined} />
+            {syncing ? 'Syncing…' : 'Sync Transactions'}
+          </Button>
+          <Button onClick={() => setPanel({ kind: 'add' })}>
+            <Plus aria-hidden />
+            Add transaction
+          </Button>
+        </div>
       </div>
       <div className={docked ? 'grid grid-cols-[minmax(0,1fr)_400px] items-start gap-6' : undefined}>
         <div className="flex min-w-0 flex-col gap-4">

@@ -115,6 +115,26 @@ export function createCategory(name: string, color?: string): Promise<Category> 
   })
 }
 
+/** The part of the `POST /refresh` response the page uses. */
+export interface RefreshResult {
+  parsed_count: number
+  failed_count: number
+  parsed: { uid: string; result: { type: string } }[]
+}
+
+/** Load pending emails into the database. */
+export function syncTransactions(): Promise<RefreshResult> {
+  return request('sync', '/refresh', { method: 'POST' })
+}
+
+/** The notice after a sync: new transactions (not position summaries) and any emails that failed. */
+export function syncMessage(result: RefreshResult): string {
+  const n = result.parsed.filter((p) => p.result.type === 'transaction').length
+  const failed = result.failed_count
+  const base = `Synced ${n} new ${n === 1 ? 'transaction' : 'transactions'}`
+  return failed > 0 ? `${base}; ${failed} ${failed === 1 ? 'email' : 'emails'} could not be parsed` : base
+}
+
 // ---------------------------------------------------------------- direction and amounts
 
 /** The transaction type when set, otherwise the sign of the amount (negative is an expense). */
