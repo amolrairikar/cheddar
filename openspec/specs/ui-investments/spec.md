@@ -5,7 +5,7 @@ Shows the user how their investments have grown and what each account holds, usi
 ## Requirements
 
 ### Requirement: Investments page layout
-The UI SHALL serve an Investments page as its main page. The page SHALL have a sidebar containing the cheddar logo and wordmark and a navigation list with Dashboard, Transactions and Investments entries, each with an icon, where the Investments entry is marked as the current page; the main area SHALL contain the growth chart section followed by the positions section. On wide screens the sidebar SHALL be visible and the user SHALL be able to collapse it to a narrow rail showing only icons and expand it again. On narrow screens the sidebar SHALL be hidden and SHALL open as an overlay from a visible trigger button. The page SHALL use the cheddar theme: a cream background, cheddar-yellow accents and dark brown text.
+The UI SHALL serve an Investments page at the route `#investments`, and as its default page when no route is given. The page SHALL have a sidebar containing the cheddar logo and wordmark and a navigation list with Dashboard, Transactions and Investments entries, each with an icon, where the entry for the page being shown is marked as the current page (the Investments entry, on this page); the main area SHALL contain the growth chart section followed by the positions section. On wide screens the sidebar SHALL be visible and the user SHALL be able to collapse it to a narrow rail showing only icons and expand it again. On narrow screens the sidebar SHALL be hidden and SHALL open as an overlay from a visible trigger button. The page SHALL use the cheddar theme: a cream background, cheddar-yellow accents and dark brown text.
 
 #### Scenario: Page renders
 - **WHEN** a user opens the UI in a browser on a wide screen
@@ -22,6 +22,10 @@ The UI SHALL serve an Investments page as its main page. The page SHALL have a s
 #### Scenario: Theme colors unchanged
 - **WHEN** the page renders
 - **THEN** the background is cream, accents are cheddar yellow, and text is dark brown, as before the sidebar was introduced
+
+#### Scenario: Reached from another page
+- **WHEN** a user on the Transactions page activates the Investments entry in the sidebar
+- **THEN** the Investments page is shown with the Investments entry marked as current and the Transactions entry no longer marked
 
 ### Requirement: Growth chart
 The page SHALL show a line chart of total investment value in US dollars over time. Each point SHALL be the sum of `value` across all accounts at one snapshot date, using each account's most recent snapshot on or before that date. The chart SHALL show the full stored history by default. The page SHALL show the latest total value and the dollar and percent change over the selected range.

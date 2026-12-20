@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
 
 from email_parser.loading import LoadResult
 from email_parser.parsing.models import ParseResult, PositionSummary
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+)
 
 
 class HealthResponse(BaseModel):
@@ -110,9 +119,13 @@ class TransactionItem(BaseModel):
     original_account_name: str
     friendly_account_name: str | None
     transaction_timestamp: str
+    transaction_date: str
     category: str | None
     transaction_type: Literal["Income", "Expense"] | None
     tags: list[str]
+    notes: str | None
+    reviewed: bool
+    manual: bool
     deleted_at: str | None
 
 
@@ -121,6 +134,22 @@ class TransactionListResponse(BaseModel):
 
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+
+
+def require_date_format(value: object) -> object:
+    """Accept only ``YYYY-MM-DD`` text; on its own, ``date`` also takes timestamps and numbers."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("date must be in YYYY-MM-DD format")
+    return value
+
+
+IsoDate = Annotated[date, BeforeValidator(require_date_format)]
+# The constraint changes no valid value, but makes Pydantic reject text that is not
+# valid Unicode, which could not be stored.
+Merchant = Annotated[str, StringConstraints(min_length=0)]
+# The digit limit stops a huge exponent from expanding into a huge stored string.
+Amount = Annotated[Decimal, Field(max_digits=20)]
 
 
 class TransactionUpdate(BaseModel):
@@ -128,22 +157,55 @@ class TransactionUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # The constraint changes no valid value, but makes Pydantic reject text that is not
-    # valid Unicode, which could not be stored.
-    merchant: Annotated[str, StringConstraints(min_length=0)] | None = None
-    # The digit limit stops a huge exponent from expanding into a huge stored string.
-    amount: Annotated[Decimal, Field(max_digits=20)] | None = None
+    merchant: Merchant | None = None
+    amount: Amount | None = None
     category: NonBlank | None = None
     transaction_type: Literal["Income", "Expense"] | None = None
     # Not nullable: [] removes all tags.
     tags: list[NonBlank] = Field(default_factory=list)
+    notes: Notes | None = None
+    transaction_date: IsoDate | None = None
+    # Not nullable: the default is never used, because only fields the client sent are applied.
+    reviewed: StrictBool = Field(default_factory=bool)
 
     def changes(self) -> dict[str, object]:
         """Only the fields the client sent, with the amount in plain notation."""
         changes = self.model_dump(exclude_unset=True)
         if changes.get("amount") is not None:
             changes["amount"] = format(changes["amount"], "f")
+        if changes.get("transaction_date") is not None:
+            changes["transaction_date"] = changes["transaction_date"].isoformat()
+        if "notes" in changes and not changes["notes"]:
+            changes["notes"] = None
         return changes
+
+
+class TransactionCreate(BaseModel):
+    """A transaction entered by hand. The optional fields are left empty when omitted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    merchant: NonBlank
+    amount: Amount
+    transaction_type: Literal["Income", "Expense"]
+    transaction_date: IsoDate
+    account: NonBlank
+    category: NonBlank | None = None
+    tags: list[NonBlank] = Field(default_factory=list)
+    notes: Notes | None = None
+
+    def values(self) -> dict[str, object]:
+        """The fields in the form the database layer takes, with blank notes left empty."""
+        return {
+            "merchant": self.merchant,
+            "amount": format(self.amount, "f"),
+            "transaction_type": self.transaction_type,
+            "transaction_date": self.transaction_date.isoformat(),
+            "account": self.account,
+            "category": self.category,
+            "tags": self.tags,
+            "notes": self.notes or None,
+        }
 
 
 class DeleteRequest(BaseModel):
@@ -153,3 +215,24 @@ class DeleteRequest(BaseModel):
 class DeleteResponse(BaseModel):
     deleted: list[int]
     not_found: list[int]
+
+
+class RestoreResponse(BaseModel):
+    restored: list[int]
+    not_found: list[int]
+
+
+class CategoryItem(BaseModel):
+    name: str
+    color: str | None
+
+
+class CategoryListResponse(BaseModel):
+    categories: list[CategoryItem]
+
+
+class CategoryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    color: Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None

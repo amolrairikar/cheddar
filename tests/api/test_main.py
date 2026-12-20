@@ -574,7 +574,7 @@ def test_update_replaces_and_clears_tags(client, database):
     seed_transactions(database, 1)
     patch(client, 1, {"tags": ["a", "b"]})
     assert patch(client, 1, {"tags": [" c ", "c"]}).json()["tags"] == ["c"]
-    assert patch(client, 1, {"category": "X"}).json()["tags"] == ["c"]
+    assert patch(client, 1, {"category": "Home"}).json()["tags"] == ["c"]
     assert patch(client, 1, {"tags": []}).json()["tags"] == []
 
 
@@ -611,8 +611,8 @@ def test_update_invalid_body_is_422(client, database, body):
 
 
 @pytest.mark.parametrize("body", [
-    r'''{"category": "X", "merchant": "\ud800"}''', r'''{"category": "\ud800"}''',
-    r'''{"category": "X", "tags": ["ok", "\ud800"]}''',
+    r'''{"category": "Home", "merchant": "\ud800"}''', r'''{"category": "\ud800"}''',
+    r'''{"category": "Home", "tags": ["ok", "\ud800"]}''',
 ])
 def test_update_unpaired_surrogate_is_422_and_changes_nothing(client, database, body):
     seed_transactions(database, 1)
@@ -652,7 +652,7 @@ def test_update_deleted_transaction_is_404(client, database):
     seed_transactions(database, 1)
     delete(client, {"ids": [1]})
     [before] = stored(client, deleted="true")
-    assert patch(client, 1, {"category": "X", "tags": ["a"]}).status_code == 404
+    assert patch(client, 1, {"category": "Home", "tags": ["a"]}).status_code == 404
     assert stored(client, deleted="true") == [before]
 
 
@@ -666,7 +666,7 @@ def test_update_database_failure_is_500_and_changes_nothing(client, database, mo
         raise sqlite3.OperationalError("disk full")
 
     monkeypatch.setattr(db, "update_transaction", boom)
-    response = patch(client, 1, {"category": "X", "tags": ["a"]})
+    response = patch(client, 1, {"category": "Home", "tags": ["a"]})
     assert response.status_code == 500
     assert response.json() == {"detail": "could not update the transaction in the database"}
     assert stored(client) == [before]
@@ -676,7 +676,7 @@ def test_update_during_refresh_is_not_blocked(client, database):
     seed_transactions(database, 1)
     assert main._refresh_lock.acquire(blocking=False)
     try:
-        response = patch(client, 1, {"category": "X"})
+        response = patch(client, 1, {"category": "Home"})
     finally:
         main._refresh_lock.release()
     assert response.status_code == 200
@@ -685,7 +685,7 @@ def test_update_during_refresh_is_not_blocked(client, database):
 def test_edits_survive_refresh_of_same_email(client):
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
     client.post("/refresh")
-    edited = patch(client, 1, {"merchant": "Mine", "amount": "-1", "category": "C",
+    edited = patch(client, 1, {"merchant": "Mine", "amount": "-1", "category": "Home",
                                "transaction_type": "Expense", "tags": ["t"]}).json()
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
     assert client.post("/refresh").status_code == 200
@@ -696,14 +696,14 @@ def test_list_filters(client, database):
     seed_transactions(database)
     patch(client, 1, {"category": "Travel", "transaction_type": "Expense",
                       "tags": ["work", "shared"]})
-    patch(client, 2, {"category": "Food", "transaction_type": "Income",
+    patch(client, 2, {"category": "Dining", "transaction_type": "Income",
                       "tags": ["shared"], "merchant": "Joe's Diner"})
     assert listed_ids(client, merchant="diner") == [2]
     assert listed_ids(client, merchant="m1") == []
     assert listed_ids(client, merchant=["m0", "m2"]) == [1, 3]
     assert listed_ids(client, merchant="%") == []
     assert listed_ids(client, category="travel") == [1]
-    assert listed_ids(client, category=["travel", "food"]) == [1, 2]
+    assert listed_ids(client, category=["travel", "dining"]) == [1, 2]
     assert listed_ids(client, original_account_name="chase 1234") == [1, 2, 3]
     assert listed_ids(client, original_account_name="Chase") == []
     assert listed_ids(client, tag=["work", "shared"]) == [1, 2]
@@ -835,16 +835,16 @@ def test_cors_rejects_other_origin():
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_cors_preflight_does_not_allow_delete():
+def test_cors_preflight_does_not_allow_writes_from_other_origins():
     client = TestClient(main.app)
     response = client.options(
-        "/positions",
+        "/transactions",
         headers={
-            "Origin": "http://127.0.0.1:3000",
+            "Origin": "https://example.com",
             "Access-Control-Request-Method": "DELETE",
         },
     )
-    assert "DELETE" not in response.headers.get("access-control-allow-methods", "")
+    assert "access-control-allow-origin" not in response.headers
 
 
 def test_cors_preflight_allows_put():
@@ -860,17 +860,33 @@ def test_cors_preflight_allows_put():
     assert "PUT" in response.headers["access-control-allow-methods"]
 
 
-@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
-def test_cors_preflight_does_not_allow_other_writes(method):
+@pytest.mark.parametrize("method, path", [
+    ("PATCH", "/transactions/1"), ("POST", "/transactions"), ("DELETE", "/transactions"),
+    ("POST", "/transactions/restore"), ("POST", "/categories"),
+])
+def test_cors_preflight_allows_changing_data(method, path):
     client = TestClient(main.app)
     response = client.options(
-        "/positions/accounts/Fidelity%201234",
+        path,
         headers={
             "Origin": "http://127.0.0.1:3000",
             "Access-Control-Request-Method": method,
         },
     )
-    assert method not in response.headers.get("access-control-allow-methods", "")
+    assert response.status_code == 200
+    assert method in response.headers["access-control-allow-methods"]
+
+
+def test_cors_preflight_does_not_allow_other_methods():
+    client = TestClient(main.app)
+    response = client.options(
+        "/transactions",
+        headers={
+            "Origin": "http://127.0.0.1:3000",
+            "Access-Control-Request-Method": "TRACE",
+        },
+    )
+    assert "TRACE" not in response.headers.get("access-control-allow-methods", "")
 
 
 ACCOUNT_URL = "/positions/accounts/Fidelity%201234"

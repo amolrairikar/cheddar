@@ -1,20 +1,29 @@
 import { AppSidebar } from '@/components/AppSidebar'
 import { InvestmentsPage } from '@/components/InvestmentsPage'
+import { TransactionsPage } from '@/components/TransactionsPage'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { useRoute } from '@/lib/route'
+import { cn } from '@/lib/utils'
 
 export default function App() {
+  const route = useRoute()
   return (
     <TooltipProvider>
       <SidebarProvider>
-        <AppSidebar />
+        <AppSidebar route={route} />
         <SidebarInset className="min-w-0">
           <div className="flex h-14 items-center border-b px-3">
             <SidebarTrigger className="size-11" />
           </div>
-          <div className="mx-auto flex w-full min-w-0 max-w-[1040px] flex-col gap-8 px-6 pt-8 pb-16">
-            <InvestmentsPage />
+          <div
+            className={cn(
+              'mx-auto flex w-full min-w-0 flex-col gap-8 px-6 pt-8 pb-16',
+              route === 'transactions' ? 'max-w-[1440px]' : 'max-w-[1040px]',
+            )}
+          >
+            {route === 'transactions' ? <TransactionsPage /> : <InvestmentsPage />}
           </div>
         </SidebarInset>
       </SidebarProvider>
