@@ -21,9 +21,14 @@ export interface Transaction {
   deleted_at: string | null
 }
 
+export type CategoryGroup = 'Income' | 'Expenses'
+
 export interface Category {
   name: string
   color: string | null
+  group: CategoryGroup
+  /** Active transactions in the category. */
+  transaction_count: number
 }
 
 export type Direction = 'income' | 'expense'
@@ -75,6 +80,7 @@ async function request<T>(
       : {}),
   })
   if (!response.ok) throw new ApiError(what, response.status)
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
@@ -108,11 +114,29 @@ export async function fetchCategories(signal?: AbortSignal): Promise<Category[]>
   return body.categories
 }
 
-export function createCategory(name: string, color?: string): Promise<Category> {
+export function createCategory(name: string, group: CategoryGroup, color?: string): Promise<Category> {
   return request('create category', '/categories', {
     method: 'POST',
-    json: color ? { name, color } : { name },
+    json: color ? { name, group, color } : { name, group },
   })
+}
+
+/** Fields `PATCH /categories/{name}` can change. The group cannot be changed. */
+export interface CategoryPatch {
+  name?: string
+  color?: string | null
+}
+
+/** The name is URL-encoded, so one with a slash (such as Mortgage/Rent) reaches the API intact. */
+const categoryPath = (name: string) => `/categories/${encodeURIComponent(name)}`
+
+export function updateCategory(name: string, patch: CategoryPatch): Promise<Category> {
+  return request('update category', categoryPath(name), { method: 'PATCH', json: patch })
+}
+
+/** Remove a category; its transactions become uncategorized. */
+export function deleteCategory(name: string): Promise<void> {
+  return request('delete category', categoryPath(name), { method: 'DELETE' })
 }
 
 /** The part of the `POST /refresh` response the page uses. */
@@ -142,6 +166,20 @@ export function direction(t: Pick<Transaction, 'amount' | 'transaction_type'>): 
   if (t.transaction_type === 'Income') return 'income'
   if (t.transaction_type === 'Expense') return 'expense'
   return Number(t.amount) < 0 ? 'expense' : 'income'
+}
+
+/** The category group a new category for a transaction of this direction belongs in. */
+export function groupOf(dir: Direction): CategoryGroup {
+  return dir === 'income' ? 'Income' : 'Expenses'
+}
+
+/**
+ * The categories a transaction of this direction can be given in the picker: those of its group,
+ * and also `current` when that is in the other group, so it stays visible and can be cleared.
+ */
+export function categoriesFor(categories: Category[], dir: Direction, current: string | null): Category[] {
+  const group = groupOf(dir)
+  return categories.filter((c) => c.group === group || c.name === current)
 }
 
 /** The amount without its stored sign. */

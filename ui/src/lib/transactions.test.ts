@@ -5,7 +5,12 @@ import {
   accountChoices,
   activePreset,
   applyRangeClick,
+  categoriesFor,
+  type Category,
   createCategory,
+  groupOf,
+  deleteCategory,
+  updateCategory,
   createTransaction,
   datePresets,
   defaultRange,
@@ -80,8 +85,9 @@ describe('request helpers', () => {
   })
 
   it('lists categories', async () => {
-    stub(true, { categories: [{ name: 'Dining', color: '#fff' }] })
-    expect(await fetchCategories()).toEqual([{ name: 'Dining', color: '#fff' }])
+    const dining = { name: 'Dining', color: '#fff', group: 'Expenses', transaction_count: 3 }
+    stub(true, { categories: [dining] })
+    expect(await fetchCategories()).toEqual([dining])
   })
 
   it('creates a transaction with a POST body', async () => {
@@ -125,16 +131,40 @@ describe('request helpers', () => {
 
   it('creates a category, with a color only when given', async () => {
     let fetchMock = stub(true, { name: 'Pets', color: null }, 201)
-    await createCategory('Pets')
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: 'Pets' })
+    await createCategory('Pets', 'Expenses')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: 'Pets', group: 'Expenses' })
     fetchMock = stub(true, { name: 'Pets', color: '#123456' }, 201)
-    await createCategory('Pets', '#123456')
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ name: 'Pets', color: '#123456' })
+    await createCategory('Interest', 'Income', '#123456')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      name: 'Interest',
+      group: 'Income',
+      color: '#123456',
+    })
+  })
+
+  it('updates a category by its URL-encoded name, sending only the changes', async () => {
+    const fetchMock = stub(true, { name: 'Mortgage/Rent', color: '#112233' })
+    await updateCategory('Mortgage/Rent', { color: '#112233' })
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/categories\/Mortgage%2FRent$/)
+    expect(fetchMock.mock.calls[0][1].method).toBe('PATCH')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ color: '#112233' })
+  })
+
+  it('deletes a category by its URL-encoded name and accepts an empty 204 reply', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 204,
+      json: () => Promise.reject(new Error('no body')),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(deleteCategory('Alcohol & Bars')).resolves.toBeUndefined()
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/categories\/Alcohol%20%26%20Bars$/)
+    expect(fetchMock.mock.calls[0][1].method).toBe('DELETE')
   })
 
   it('throws on a non-OK response, with the status', async () => {
     stub(false, {}, 409)
-    const error = await createCategory('Pets').catch((e: unknown) => e)
+    const error = await createCategory('Pets', 'Expenses').catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(409)
     stub(false, {}, 500)
@@ -143,6 +173,23 @@ describe('request helpers', () => {
 })
 
 describe('direction and amounts', () => {
+  it('offers a transaction the categories of its group, and keeps a current one from the other', () => {
+    const cats: Category[] = [
+      { name: 'Dining', color: null, group: 'Expenses', transaction_count: 0 },
+      { name: 'Paycheck', color: null, group: 'Income', transaction_count: 0 },
+    ]
+    const names = (list: Category[]) => list.map((c) => c.name)
+    expect(names(categoriesFor(cats, 'expense', null))).toEqual(['Dining'])
+    expect(names(categoriesFor(cats, 'income', null))).toEqual(['Paycheck'])
+    expect(names(categoriesFor(cats, 'expense', 'Paycheck'))).toEqual(['Dining', 'Paycheck'])
+    expect(names(categoriesFor(cats, 'income', 'Dining'))).toEqual(['Dining', 'Paycheck'])
+  })
+
+  it('puts new categories in the group of the direction', () => {
+    expect(groupOf('income')).toBe('Income')
+    expect(groupOf('expense')).toBe('Expenses')
+  })
+
   it('uses the sign when there is no type', () => {
     expect(direction(tx({ amount: '-18.23' }))).toBe('expense')
     expect(direction(tx({ amount: '18.23' }))).toBe('income')

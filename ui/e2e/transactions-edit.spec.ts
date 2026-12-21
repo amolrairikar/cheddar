@@ -23,10 +23,10 @@ test.describe('bulk actions', () => {
 
   test('Set category applies to every selected row', async ({ transactions }) => {
     await transactions.bulkSelect(TX.groceries, TX.uber)
-    await transactions.bulkSetCategory('Health')
-    await transactions.expectNotice('Set category Health on 2')
-    expect((await apiTransaction(TX.groceries)).category).toBe('Health')
-    expect((await apiTransaction(TX.uber)).category).toBe('Health')
+    await transactions.bulkSetCategory('Health & Wellness')
+    await transactions.expectNotice('Set category Health & Wellness on 2')
+    expect((await apiTransaction(TX.groceries)).category).toBe('Health & Wellness')
+    expect((await apiTransaction(TX.uber)).category).toBe('Health & Wellness')
   })
 
   test('Add tag adds the tag and keeps the existing ones', async ({ transactions }) => {
@@ -166,6 +166,81 @@ test.describe('detail panel', () => {
     await transactions.bulkSelect(TX.uber)
     await transactions.openSelect('Set category')
     await expect(transactions.option('Pets')).toBeVisible()
+  })
+
+  const groupOf = async (name: string) => (await apiCategories()).find((c) => c.name === name)?.group
+
+  const INCOME_ONLY = ['Paycheck', 'Bonus', 'Stock Plan']
+
+  test('the picker offers an expense only Expenses categories and an income only Income categories', async ({ transactions }) => {
+    const { form } = transactions
+    await transactions.openRow(TX.mystery)
+    await expect(form.category('Dining')).toBeVisible()
+    for (const name of INCOME_ONLY) await expect(form.category(name)).toHaveCount(0)
+    await transactions.openRow(TX.cashDeposit)
+    for (const name of INCOME_ONLY) await expect(form.category(name)).toBeVisible()
+    await expect(form.category('Dining')).toHaveCount(0)
+  })
+
+  test('the picker follows the type chosen in the panel', async ({ transactions }) => {
+    const { form } = transactions
+    await transactions.openRow(TX.mystery)
+    await form.typeButton('Income').click()
+    await expect(form.category('Paycheck')).toBeVisible()
+    await expect(form.category('Dining')).toHaveCount(0)
+    await form.typeButton('Expense').click()
+    await expect(form.category('Dining')).toBeVisible()
+    await expect(form.category('Paycheck')).toHaveCount(0)
+  })
+
+  test('a current category from the other group stays listed and can be cleared', async ({ transactions }) => {
+    const { form } = transactions
+    await transactions.openRow(TX.refund) // an Income transaction filed under Shopping
+    await expect(form.category('Shopping')).toHaveAttribute('aria-pressed', 'true')
+    await expect(form.category('Paycheck')).toBeVisible()
+    await expect(form.category('Dining')).toHaveCount(0)
+    await form.category('Shopping').click()
+    await expect.poll(async () => (await apiTransaction(TX.refund)).category).toBeNull()
+    await expect(form.category('Shopping')).toHaveCount(0)
+  })
+
+  test('the picker while adding follows the chosen type', async ({ transactions }) => {
+    const { form } = transactions
+    await transactions.addButton.click()
+    await expect(form.category('Dining')).toBeVisible()
+    await expect(form.category('Paycheck')).toHaveCount(0)
+    await form.typeButton('Income').click()
+    await expect(form.category('Paycheck')).toBeVisible()
+    await expect(form.category('Dining')).toHaveCount(0)
+  })
+
+  test('+ New puts the category in Expenses for an expense and in Income for an income', async ({ transactions }) => {
+    await transactions.openRow(TX.mystery)
+    await transactions.form.newCategory('Pets')
+    await expect.poll(() => groupOf('Pets')).toBe('Expenses')
+    await transactions.openRow(TX.cashDeposit)
+    await transactions.form.newCategory('Interest')
+    await expect.poll(() => groupOf('Interest')).toBe('Income')
+    await expect.poll(async () => (await apiTransaction(TX.cashDeposit)).category).toBe('Interest')
+  })
+
+  test('+ New follows the type chosen in the panel', async ({ transactions }) => {
+    const { form } = transactions
+    await transactions.openRow(TX.mystery)
+    await form.typeButton('Income').click()
+    await expect.poll(async () => (await apiTransaction(TX.mystery)).transaction_type).toBe('Income')
+    await form.newCategory('Refunds')
+    await expect.poll(() => groupOf('Refunds')).toBe('Income')
+  })
+
+  test('+ New while adding a transaction follows the chosen type', async ({ transactions }) => {
+    const { form } = transactions
+    await transactions.addButton.click()
+    await form.newCategory('Side Gig')
+    await expect.poll(() => groupOf('Side Gig')).toBe('Expenses')
+    await form.typeButton('Income').click()
+    await form.newCategory('Tips')
+    await expect.poll(() => groupOf('Tips')).toBe('Income')
   })
 
   test('typing an existing category name reuses it', async ({ transactions }) => {
@@ -369,8 +444,8 @@ test.describe('undo and save failures', () => {
 
   test('Undo of a bulk category change restores the categories', async ({ transactions }) => {
     await transactions.bulkSelect(TX.groceries)
-    await transactions.bulkSetCategory('Health')
-    await transactions.expectNotice('Set category Health on 1')
+    await transactions.bulkSetCategory('Health & Wellness')
+    await transactions.expectNotice('Set category Health & Wellness on 1')
     await transactions.undoButton.click()
     await expect.poll(async () => (await apiTransaction(TX.groceries)).category).toBe('Groceries')
   })

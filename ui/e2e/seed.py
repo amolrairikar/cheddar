@@ -35,7 +35,7 @@ CHECKING = "Chase Checking ****5555"
 NAMED = [
     (0, "Whole Foods", "-54.20", "Expense", SAPPHIRE, "Groceries", [], None, False),
     (0, "Uber", "-18.23", "Expense", SAPPHIRE, "Transport", ["work"], None, False),
-    (0, "Paycheck", "2500.00", "Income", CHECKING, "Income", [], None, True),
+    (0, "Paycheck", "2500.00", "Income", CHECKING, "Paycheck", [], None, True),
     (1, "UBER * EATS PENDING", "-32.10", "Expense", SAPPHIRE, "Dining", [], None, False),
     (1, "Olive Garden", "-88.00", "Expense", CAPONE, "Dining", [], "Birthday dinner", True),
     (2, "Party City", "-23.50", "Expense", CAPONE, "Shopping", ["birthday"], None, False),
@@ -51,11 +51,11 @@ NAMED = [
 # Outside the default range, still active.
 OUTSIDE = [
     (30, "Before Range Store", "-9.99", "Expense", CAPONE, "Shopping", [], None, True),  # Nov 19
-    (60, "Old Gym Membership", "-40.00", "Expense", CAPONE, "Health", [], None, True),
-    (200, "Old Rent", "-1500.00", "Expense", CHECKING, "Home", [], None, True),
+    (60, "Old Gym Membership", "-40.00", "Expense", CAPONE, "Health & Wellness", [], None, True),
+    (200, "Old Rent", "-1500.00", "Expense", CHECKING, "Mortgage/Rent", [], None, True),
 ]
-FILLER_CATEGORIES = ["Groceries", "Dining", "Transport", "Shopping", "Bills & Utilities",
-                     "Entertainment", "Health", None]
+FILLER_CATEGORIES = ["Groceries", "Dining", "Transport", "Shopping", "Utilities",
+                     "Entertainment", "Health & Wellness", None]
 
 
 def add(conn, row, extra_tags=()):

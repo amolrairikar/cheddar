@@ -10,13 +10,16 @@ import {
   RESTORE_ORIGINAL,
   accountName,
   amountInputText,
+  categoriesFor,
   direction,
   formatSigned,
   isEdited,
   parseAmount,
   storedAmount,
   type Category,
+  type CategoryGroup,
   type Direction,
+  groupOf,
   type NewTransaction,
   type Transaction,
   type TransactionPatch,
@@ -116,7 +119,7 @@ function PanelShell({
 interface Shared {
   categories: Category[]
   tagSuggestions: string[]
-  onNewCategory: (name: string) => Promise<string | null>
+  onNewCategory: (name: string, group: CategoryGroup) => Promise<string | null>
   onClose: () => void
 }
 
@@ -250,10 +253,10 @@ export function EditPanel({
       </Field>
       <Field label="Category">
         <CategoryPicker
-          categories={categories}
+          categories={categoriesFor(categories, dir, t.category)}
           value={t.category}
           onChange={(category) => void onPatch({ category })}
-          onNew={onNewCategory}
+          onNew={(name) => onNewCategory(name, groupOf(dir))}
         />
       </Field>
       <Field label="Tags">
@@ -377,7 +380,12 @@ export function AddPanel({
         </datalist>
       </Field>
       <Field label="Category">
-        <CategoryPicker categories={categories} value={category} onChange={setCategory} onNew={onNewCategory} />
+        <CategoryPicker
+          categories={categoriesFor(categories, type, category)}
+          value={category}
+          onChange={setCategory}
+          onNew={(name) => onNewCategory(name, groupOf(type))}
+        />
       </Field>
       <Field label="Tags">
         <TagEditor tags={tags} suggestions={tagSuggestions} onChange={setTags} />

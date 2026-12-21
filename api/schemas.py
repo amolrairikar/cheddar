@@ -16,6 +16,7 @@ from pydantic import (
     Field,
     StrictBool,
     StringConstraints,
+    model_validator,
 )
 
 
@@ -222,9 +223,16 @@ class RestoreResponse(BaseModel):
     not_found: list[int]
 
 
+CategoryGroup = Literal["Income", "Expenses"]
+_CategoryName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+_CategoryColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
+
+
 class CategoryItem(BaseModel):
     name: str
     color: str | None
+    group: CategoryGroup
+    transaction_count: int
 
 
 class CategoryListResponse(BaseModel):
@@ -234,5 +242,27 @@ class CategoryListResponse(BaseModel):
 class CategoryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
-    color: Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+    name: _CategoryName
+    group: CategoryGroup
+    color: _CategoryColor | None = None
+
+
+class CategoryUpdate(BaseModel):
+    """The name and/or color to change; the group cannot be changed, so it is not accepted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: _CategoryName | None = None
+    color: _CategoryColor | None = None
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> CategoryUpdate:
+        if not self.model_fields_set:
+            raise ValueError("a category update needs a name or a color")
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("name cannot be null")
+        return self
+
+    def changes(self) -> dict[str, str | None]:
+        """Only the fields the client sent; a ``None`` color means remove the color."""
+        return {key: getattr(self, key) for key in self.model_fields_set}

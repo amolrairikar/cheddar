@@ -47,6 +47,7 @@ import {
   type Tab,
   type Transaction,
   type TransactionPatch,
+  type CategoryGroup,
 } from '@/lib/transactions'
 
 type Status = 'loading' | 'error' | 'ready'
@@ -302,12 +303,12 @@ export function TransactionsPage() {
     if (ok && panel?.kind === 'edit' && panel.id === t.id) closePanel()
   }
 
-  const ensureCategory = async (name: string): Promise<string | null> => {
+  const ensureCategory = async (name: string, group: CategoryGroup): Promise<string | null> => {
     const find = (list: Category[]) => list.find((c) => c.name.toLowerCase() === name.toLowerCase())
     const existing = find(latest.current.categories)
     if (existing) return existing.name
     try {
-      const created = await createCategory(name)
+      const created = await createCategory(name, group)
       setCategories((cur) => [...cur, created])
       return created.name
     } catch (error) {

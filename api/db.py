@@ -38,6 +38,13 @@ _TRANSACTION_COLUMNS = (
     "friendly_account_name", "reviewed_at", "notes", "transaction_date",
 )
 
+CATEGORY_GROUPS = ("Income", "Expenses")
+
+# Also used to add the column to a database created before categories had groups, so every
+# category already in it lands in Expenses.
+_CATEGORY_GROUP_DEFINITION = (
+    "category_group TEXT NOT NULL DEFAULT 'Expenses' CHECK (category_group IN ('Income', 'Expenses'))")
+
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS transactions {_TRANSACTIONS_DEFINITION};
 
@@ -65,15 +72,33 @@ CREATE TABLE IF NOT EXISTS investment_accounts (
 
 CREATE TABLE IF NOT EXISTS categories (
     name TEXT PRIMARY KEY COLLATE NOCASE,
-    color TEXT
+    color TEXT,
+    {_CATEGORY_GROUP_DEFINITION}
+);
+
+-- One-time changes already made to this database, so each runs once.
+CREATE TABLE IF NOT EXISTS category_migrations (
+    id TEXT PRIMARY KEY
+);
+
+-- The defaults already given to this database, so one that was deleted or renamed stays gone.
+CREATE TABLE IF NOT EXISTS category_defaults_seeded (
+    name TEXT PRIMARY KEY COLLATE NOCASE
 );
 """
 
+# (name, color, group)
 DEFAULT_CATEGORIES = (
-    ("Groceries", "#5e9b4a"), ("Dining", "#e0742c"), ("Transport", "#3f7fb3"),
-    ("Shopping", "#a35fb5"), ("Bills & Utilities", "#7a6a4f"), ("Entertainment", "#d1488b"),
-    ("Health", "#2f9e9a"), ("Travel", "#4b5fc4"), ("Home", "#b5832d"), ("Income", "#2f6b2f"),
-    ("Transfer", "#9a9a9a"),
+    ("Groceries", "#5e9b4a", "Expenses"), ("Dining", "#e0742c", "Expenses"),
+    ("Transport", "#3f7fb3", "Expenses"), ("Shopping", "#a35fb5", "Expenses"),
+    ("Utilities", "#7a6a4f", "Expenses"), ("Entertainment", "#d1488b", "Expenses"),
+    ("Health & Wellness", "#2f9e9a", "Expenses"), ("Travel", "#4b5fc4", "Expenses"),
+    ("Mortgage/Rent", "#b5832d", "Expenses"), ("Gas", "#c8553d", "Expenses"),
+    ("Medical", "#b8444f", "Expenses"), ("Miscellaneous", "#8a8f98", "Expenses"),
+    ("Alcohol & Bars", "#8c3b5e", "Expenses"), ("Auto", "#5a6b7d", "Expenses"),
+    ("Streaming", "#7e57c2", "Expenses"),
+    ("Paycheck", "#2f6b2f", "Income"), ("Bonus", "#4f9a5a", "Income"),
+    ("Stock Plan", "#1f7a6d", "Income"),
 )
 
 
@@ -109,6 +134,7 @@ def connect(path: str) -> sqlite3.Connection:
         conn.create_function("casefold", 1, _casefold, deterministic=True)
         conn.executescript(SCHEMA)
         _upgrade(conn)
+        _migrate_original_defaults(conn)
         _seed_categories(conn)
     except BaseException:
         conn.close()
@@ -130,6 +156,9 @@ def _upgrade(conn: sqlite3.Connection) -> None:
         if column not in columns:
             conn.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
     _allow_missing_source_email(conn)
+    category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
+    if "category_group" not in category_columns:
+        conn.execute(f"ALTER TABLE categories ADD COLUMN {_CATEGORY_GROUP_DEFINITION}")
 
 
 def _source_email_required(conn: sqlite3.Connection) -> bool:
@@ -173,13 +202,62 @@ def _allow_missing_source_email(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
-def _seed_categories(conn: sqlite3.Connection) -> None:
-    """Make sure the default categories and every category in use are in the list.
+_ORIGINAL_DEFAULTS_MIGRATION = "original-defaults"
+# The original default categories that were renamed, and the ones dropped with no replacement.
+_RENAMED_DEFAULTS = (
+    ("Bills & Utilities", "Utilities"), ("Health", "Health & Wellness"),
+    ("Home", "Mortgage/Rent"))
+_RETIRED_DEFAULTS = ("Income", "Transfer")
 
-    Existing entries are never changed, so this is safe on every open.
+
+def _migrate_original_defaults(conn: sqlite3.Connection) -> None:
+    """Once per database, carry the original default categories over to the current ones.
+
+    A renamed default keeps its color and group and its transactions follow it; if the new
+    name already exists the old one is merged into it. A retired default is removed and its
+    transactions are left uncategorized. Names are matched ignoring case, and deleted
+    transactions follow too. The changes and the record that they were made are one database
+    transaction, so a failure leaves the database as it was and the migration is tried again.
     """
-    conn.executemany("INSERT OR IGNORE INTO categories (name, color) VALUES (?, ?)",
-                     DEFAULT_CATEGORIES)
+    if conn.execute("SELECT 1 FROM category_migrations WHERE id = ?",
+                    (_ORIGINAL_DEFAULTS_MIGRATION,)).fetchone():
+        return
+    with conn:
+        for old, new in _RENAMED_DEFAULTS:
+            existing = conn.execute(
+                "SELECT name FROM categories WHERE casefold(name) = casefold(?)", (new,)).fetchone()
+            row = conn.execute(
+                "SELECT name FROM categories WHERE casefold(name) = casefold(?)", (old,)).fetchone()
+            target = existing[0] if existing else new
+            if row and existing:
+                conn.execute("DELETE FROM categories WHERE name = ?", (row[0],))
+            elif row:
+                conn.execute("UPDATE categories SET name = ? WHERE name = ?", (new, row[0]))
+            conn.execute("UPDATE transactions SET category = ? WHERE casefold(category) = casefold(?)",
+                         (target, old))
+        for old in _RETIRED_DEFAULTS:
+            conn.execute("DELETE FROM categories WHERE casefold(name) = casefold(?)", (old,))
+            conn.execute("UPDATE transactions SET category = NULL"
+                         " WHERE casefold(category) = casefold(?)", (old,))
+        conn.execute("INSERT INTO category_migrations (id) VALUES (?)",
+                     (_ORIGINAL_DEFAULTS_MIGRATION,))
+
+
+def _seed_categories(conn: sqlite3.Connection) -> None:
+    """Give the database each default category once, and every category in use.
+
+    A default is added only if this database has not been given it before, so one the user
+    deleted or renamed does not come back. A category already present is never changed, so
+    this is safe on every open. Categories used by a transaction but missing go in Expenses.
+    """
+    for name, color, group in DEFAULT_CATEGORIES:
+        if conn.execute(
+            "SELECT 1 FROM category_defaults_seeded WHERE name = ?", (name,)
+        ).fetchone():
+            continue
+        conn.execute("INSERT OR IGNORE INTO categories (name, color, category_group)"
+                     " VALUES (?, ?, ?)", (name, color, group))
+        conn.execute("INSERT OR IGNORE INTO category_defaults_seeded (name) VALUES (?)", (name,))
     conn.execute(
         "INSERT OR IGNORE INTO categories (name) SELECT category FROM transactions"
         " WHERE category IS NOT NULL AND trim(category) != '' GROUP BY category"
@@ -383,20 +461,79 @@ def restore_transactions(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
 
 
 def list_categories(conn: sqlite3.Connection) -> list[dict]:
-    """Every category with its color (None when unset), ordered by name ignoring case."""
-    rows = conn.execute("SELECT name, color FROM categories").fetchall()
+    """Every category, ordered by name ignoring case.
+
+    Each has its color (None when unset), its group and the number of active transactions in it.
+    """
+    counts: dict[str, int] = {}
+    for category, count in conn.execute(
+        "SELECT category, COUNT(*) FROM transactions"
+        " WHERE deleted_at IS NULL AND category IS NOT NULL GROUP BY category"
+    ):
+        key = category.casefold()
+        counts[key] = counts.get(key, 0) + count
+    rows = conn.execute("SELECT name, color, category_group FROM categories").fetchall()
     rows.sort(key=lambda row: (row[0].casefold(), row[0]))
-    return [{"name": name, "color": color} for name, color in rows]
+    return [{"name": name, "color": color, "group": group,
+             "transaction_count": counts.get(name.casefold(), 0)} for name, color, group in rows]
 
 
-def create_category(conn: sqlite3.Connection, name: str, color: str | None) -> dict:
-    """Add a category; ``DuplicateCategoryError`` if one exists with the same name ignoring case."""
+def _category_item(conn: sqlite3.Connection, name: str) -> dict:
+    return next(item for item in list_categories(conn) if item["name"] == name)
+
+
+def create_category(
+    conn: sqlite3.Connection, name: str, color: str | None, group: str
+) -> dict:
+    """Add a category; ``DuplicateCategoryError`` if one exists with the same name ignoring case.
+
+    The name is unique across both groups.
+    """
+    if group not in CATEGORY_GROUPS:
+        raise ValueError(f"unknown category group: {group}")
     if conn.execute(
         "SELECT 1 FROM categories WHERE casefold(name) = casefold(?)", (name,)
     ).fetchone():
         raise DuplicateCategoryError(name)
-    conn.execute("INSERT INTO categories (name, color) VALUES (?, ?)", (name, color))
-    return {"name": name, "color": color}
+    conn.execute("INSERT INTO categories (name, color, category_group) VALUES (?, ?, ?)",
+                 (name, color, group))
+    return {"name": name, "color": color, "group": group, "transaction_count": 0}
+
+
+def update_category(conn: sqlite3.Connection, name: str, changes: Mapping[str, object]) -> dict:
+    """Change a category's ``name`` and/or ``color`` and return it.
+
+    Renaming sets the category of every transaction that has it, deleted ones too, to the new
+    name. The category row and the transactions change together, so the caller's transaction
+    (``with conn:``) either keeps both or neither. The group cannot change.
+    ``UnknownCategoryError`` if there is no such category; ``DuplicateCategoryError`` if the new
+    name belongs to a different category (changing only the case of its own name is fine).
+    """
+    current = resolve_category(conn, name)
+    new_name = cast("str", changes["name"]) if "name" in changes else current
+    if new_name.casefold() != current.casefold() and conn.execute(
+        "SELECT 1 FROM categories WHERE casefold(name) = casefold(?)", (new_name,)
+    ).fetchone():
+        raise DuplicateCategoryError(new_name)
+    if "color" in changes:
+        conn.execute("UPDATE categories SET color = ? WHERE name = ?", (changes["color"], current))
+    if new_name != current:
+        conn.execute("UPDATE categories SET name = ? WHERE name = ?", (new_name, current))
+        conn.execute("UPDATE transactions SET category = ? WHERE casefold(category) = casefold(?)",
+                     (new_name, current))
+    return _category_item(conn, new_name)
+
+
+def delete_category(conn: sqlite3.Connection, name: str) -> None:
+    """Remove a category and uncategorize every transaction that has it, deleted ones too.
+
+    ``UnknownCategoryError`` if there is no such category. Like ``update_category``, it relies on
+    the caller's transaction to keep the two changes together.
+    """
+    current = resolve_category(conn, name)
+    conn.execute("UPDATE transactions SET category = NULL WHERE casefold(category) = casefold(?)",
+                 (current,))
+    conn.execute("DELETE FROM categories WHERE name = ?", (current,))
 
 
 def list_transactions(

@@ -119,16 +119,26 @@ def test_new_endpoints_log_without_values(client, logs, database):  # noqa: F811
     assert client.request("DELETE", "/transactions", json={"ids": [1]}).status_code == 200
     assert client.post("/transactions/restore", json={"ids": [1, 9]}).status_code == 200
     assert client.get("/categories").status_code == 200
-    assert client.post("/categories", json={"name": "SECRET PETS"}).status_code == 201
-    assert client.post("/categories", json={"name": "secret pets"}).status_code == 409
+    assert client.post("/categories", json={"name": "SECRET PETS", "group": "Expenses"}).status_code == 201
+    assert client.post("/categories", json={"name": "secret pets", "group": "Income"}
+                       ).status_code == 409
+    assert client.patch("/categories/SECRET PETS", json={"name": "SECRET CATS"}).status_code == 200
+    assert client.patch("/categories/Nope", json={"color": "#112233"}).status_code == 404
+    assert client.patch("/categories/SECRET CATS", json={"name": "Dining"}).status_code == 409
+    assert client.delete("/categories/SECRET CATS").status_code == 204
+    assert client.delete("/categories/Nope").status_code == 404
     text = logs.text
     assert "created transaction 2" in text
     assert "create rejected: unknown category" in text
     assert "update of transaction 1 rejected: unknown category" in text
     assert "restored 1 transactions (1 not found)" in text
-    assert "listed 11 categories" in text
+    assert "listed 18 categories" in text
     assert "create category rejected: it already exists" in text
     assert "created category" in text
+    assert "updated category" in text and "deleted category" in text
+    assert "update category rejected: it does not exist" in text
+    assert "update category rejected: the new name is taken" in text
+    assert "delete category rejected: it does not exist" in text
     assert "SECRET" not in text and "45.67" not in text and "Nope" not in text
 
 
@@ -150,8 +160,12 @@ def test_positions_logged(client, logs):
     (lambda c: c.post("/transactions", json=NEW_TRANSACTION),
      "could not create the transaction in the database"),
     (lambda c: c.get("/categories"), "could not read categories from the database"),
-    (lambda c: c.post("/categories", json={"name": "Pets"}),
+    (lambda c: c.post("/categories", json={"name": "Pets", "group": "Expenses"}),
      "could not add the category to the database"),
+    (lambda c: c.patch("/categories/Dining", json={"color": "#112233"}),
+     "could not update the category in the database"),
+    (lambda c: c.delete("/categories/Dining"),
+     "could not delete the category from the database"),
     (lambda c: c.get("/positions"), "could not read positions from the database"),
     (lambda c: c.put("/positions/accounts/A", json={"friendly_name": "x"}),
      "could not save the account name to the database"),
