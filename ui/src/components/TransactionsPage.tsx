@@ -12,6 +12,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { openIdFromHash } from '@/lib/route'
 import {
   ApiError,
   DEFAULT_PAGE_SIZE,
@@ -27,6 +28,7 @@ import {
   fetchTransactions,
   filterTransactions,
   groupByDay,
+  changesRecurrence,
   inversePatch,
   noFilters,
   paginate,
@@ -150,6 +152,12 @@ export function TransactionsPage() {
         setTransactions(loaded)
         setCategories(cats)
         setStatus('ready')
+        // Opened by a link such as `#transactions?open=12`; an unknown id opens nothing.
+        const id = openIdFromHash(window.location.hash)
+        if (id !== null) {
+          if (loaded.some((t) => t.id === id)) setPanel({ kind: 'edit', id })
+          window.history.replaceState(null, '', '#transactions')
+        }
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
@@ -226,6 +234,19 @@ export function TransactionsPage() {
     latest.current = { byId, categories }
   })
 
+  // A `#transactions?open=<id>` link opens that transaction while the page is shown.
+  useEffect(() => {
+    const onHash = () => {
+      const id = openIdFromHash(window.location.hash)
+      if (id !== null && latest.current.byId.has(id)) {
+        setPanel({ kind: 'edit', id })
+        window.history.replaceState(null, '', '#transactions')
+      }
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
   // ------------------------------------------------------------ view changes
 
   const changeFilters = (next: Filters) => {
@@ -278,10 +299,33 @@ export function TransactionsPage() {
       toast.error('Could not save the change. Nothing was changed.')
       return false
     }
+    if (changesRecurrence(patch, before)) void reloadTransactions()
     if (message !== null) {
       notify(message, async () => replace(await updateTransaction(id, inversePatch(before, patch))))
     }
     return true
+  }
+
+  /** Swap in the server's latest list, for changes that re-link other transactions. */
+  const reloadTransactions = async () => {
+    try {
+      setTransactions(await fetchTransactions())
+    } catch (error) {
+      console.error(error)
+    }
+  }
+
+  /** Unlink one other transaction from the open one's recurring transaction. */
+  const unlinkOther = async (id: number): Promise<Transaction | null> => {
+    try {
+      const item = await updateTransaction(id, { recurring_transaction_id: null })
+      replace(item)
+      return item
+    } catch (error) {
+      console.error(error)
+      toast.error('Could not unlink the transaction.')
+      return null
+    }
   }
 
   const markPending = (id: number, on: boolean) =>
@@ -479,7 +523,8 @@ export function TransactionsPage() {
         categories={categories}
         tagSuggestions={tags}
         onNewCategory={ensureCategory}
-        onPatch={(patch) => patchOne(open.id, patch)}
+        onPatch={(patch, message) => patchOne(open.id, patch, message)}
+        onUnlinkOther={unlinkOther}
         onToggleReview={() => void (open.reviewed ? setReviewed(open, false) : markReviewed(open))}
         onDelete={() => void deleteIds([open.id])}
         onSplit={(parts) => splitOne(open, parts)}
@@ -591,7 +636,7 @@ export function TransactionsPage() {
                 <TabsTrigger
                   key={value}
                   value={value}
-                  className="px-3 text-muted-foreground data-active:text-foreground"
+                  className="px-3 text-muted-foreground data-active:bg-white data-active:text-foreground"
                 >
                   {label}
                   {status === 'ready' && <span className="tabular-nums text-muted-foreground">{counts[value]}</span>}

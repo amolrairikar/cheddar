@@ -1,6 +1,7 @@
 import { AppSidebar } from '@/components/AppSidebar'
 import { CategoriesPage } from '@/components/CategoriesPage'
 import { InvestmentsPage } from '@/components/InvestmentsPage'
+import { RecurringPage } from '@/components/RecurringPage'
 import { TransactionsPage } from '@/components/TransactionsPage'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
@@ -26,6 +27,8 @@ export default function App() {
           >
             {route === 'transactions' ? (
               <TransactionsPage />
+            ) : route === 'recurring' ? (
+              <RecurringPage />
             ) : route === 'settings/categories' ? (
               <CategoriesPage />
             ) : (

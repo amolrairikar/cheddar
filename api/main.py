@@ -22,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from logging_config import configure_logging, get_logger
-from routers import categories, positions, transactions
+from routers import categories, positions, recurring, transactions
 from schemas import HealthResponse, RefreshResponse
 
 configure_logging()
@@ -38,6 +38,7 @@ app.add_middleware(
     allow_methods=["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"],
 )
 app.include_router(transactions.router)
+app.include_router(recurring.router)
 app.include_router(categories.router)
 app.include_router(positions.router)
 

@@ -1,6 +1,6 @@
 """Seed a throwaway Cheddar database for the Playwright UI tests.
 
-Usage: python seed.py <db-path> [--extra N] [--no-positions] [--no-transactions]
+Usage: python seed.py <db-path> [--extra N] [--no-positions] [--no-transactions] [--recurring]
 
 The file is deleted first, so every run starts from the same data. Dates are relative to
 ANCHOR (the day the tests pin the browser clock to), so the default "last 30 days" range
@@ -95,6 +95,37 @@ def seed_transactions(conn, extra: int) -> None:
         " WHERE original_account_name = ?", (SAPPHIRE,))
 
 
+def seed_recurring(conn) -> None:
+    """Netflix history with no rule yet, plus three recurring transactions (today is Dec 19).
+
+    Rent (1st, paid on time), Allstate Auto (15th, nothing paid in December: late) and
+    Payroll (every 2 weeks, income; the next one is still to come).
+    """
+    def rule(frequency, **over):
+        base = {"frequency": frequency, "interval_every": None, "interval_unit": None,
+                "nth": None, "weekday": None, "end_type": "never", "end_date": None,
+                "end_count": None, "amount": None}
+        return {**base, **over}
+
+    def make(merchant, amount, kind, day, category=None):
+        return db.create_transaction(
+            conn, merchant=merchant, amount=amount, transaction_type=kind,
+            transaction_date=day, account=CHECKING, category=category, tags=[], notes=None)
+
+    for day in ("2026-09-14", "2026-10-14", "2026-11-14", "2026-12-14"):
+        make("Netflix", "-15.49", "Expense", day, "Entertainment")
+    for day in ("2026-10-01", "2026-11-01"):
+        make("Rent", "-1850.00", "Expense", day, "Mortgage/Rent")
+    db.set_recurrence(conn, make("Rent", "-1850.00", "Expense", "2026-12-01", "Mortgage/Rent")["id"],
+                      rule("monthly"))
+    db.set_recurrence(conn, make("Allstate Auto", "-412.00", "Expense", "2026-11-15")["id"],
+                      rule("monthly"))
+    for day in ("2026-11-27", "2026-12-11"):
+        make("Payroll", "3200.00", "Income", day, "Paycheck")
+    db.set_recurrence(conn, make("Payroll", "3200.00", "Income", "2026-11-13", "Paycheck")["id"],
+                      rule("biweekly"))
+
+
 def seed_positions(conn) -> None:
     accounts = {
         "Fidelity Brokerage 1111": ("Brokerage", [("VTI", "10", "250.00"), ("AAPL", "5", "190.00")]),
@@ -124,6 +155,7 @@ def main() -> None:
     parser.add_argument("--extra", type=int, default=0)
     parser.add_argument("--no-positions", action="store_true")
     parser.add_argument("--no-transactions", action="store_true")
+    parser.add_argument("--recurring", action="store_true")
     args = parser.parse_args()
     path = Path(args.path)
     for suffix in ("", "-wal", "-shm", "-journal"):
@@ -133,6 +165,8 @@ def main() -> None:
     with closing(db.connect(str(path))) as conn, conn:
         if not args.no_transactions:
             seed_transactions(conn, args.extra)
+        if args.recurring:
+            seed_recurring(conn)
         if not args.no_positions:
             seed_positions(conn)
 
