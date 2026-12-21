@@ -1,6 +1,6 @@
 import { ACCOUNTS, TX } from './data'
 import { apiCategories, apiTransaction, apiTransactions, expect, test } from './fixtures'
-import { failPatches, recordPatches } from './mocks'
+import { failPatches } from './mocks'
 
 const AMOUNT_GROCERIES = '-54.20'
 
@@ -101,42 +101,6 @@ test.describe('detail panel', () => {
     expect((await apiTransaction('Whole Foods Market')).original_merchant).toBe(TX.groceries)
   })
 
-  test('only changed fields are sent', async ({ page, transactions }) => {
-    const bodies = await recordPatches(page)
-    await transactions.openRow(TX.groceries)
-    await transactions.form.editMerchant('Whole Foods Market')
-    await expect.poll(() => bodies.length).toBe(1)
-    expect(bodies[0]).toEqual({ merchant: 'Whole Foods Market' })
-  })
-
-  test('an invalid or empty amount shows an error and saves nothing', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.openRow(TX.groceries)
-    await form.amount.fill('')
-    await form.amount.blur()
-    await expect(form.error('Enter an amount')).toBeVisible()
-    expect((await apiTransaction(TX.groceries)).amount).toBe(AMOUNT_GROCERIES)
-    await form.editAmount('abc')
-    await expect(form.error('Enter an amount')).toBeVisible()
-    expect((await apiTransaction(TX.groceries)).amount).toBe(AMOUNT_GROCERIES)
-  })
-
-  test('an invalid date shows an error and saves nothing', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.openRow(TX.groceries)
-    await form.date.fill('')
-    await form.date.blur()
-    await expect(form.error('Enter a valid date')).toBeVisible()
-    expect((await apiTransaction(TX.groceries)).transaction_date).toBe('2026-12-19')
-  })
-
-  test('an expense amount edit is stored negative', async ({ transactions }) => {
-    await transactions.openRow(TX.groceries)
-    await transactions.form.editAmount('20.00')
-    await expect(transactions.amountCell(TX.groceries)).toHaveText('−$20.00')
-    expect((await apiTransaction(TX.groceries)).amount).toBe('-20.00')
-  })
-
   test('the date can be edited', async ({ transactions }) => {
     await transactions.openRow(TX.groceries)
     await transactions.form.editDate('2026-12-10')
@@ -170,50 +134,6 @@ test.describe('detail panel', () => {
 
   const groupOf = async (name: string) => (await apiCategories()).find((c) => c.name === name)?.group
 
-  const INCOME_ONLY = ['Paycheck', 'Bonus', 'Stock Plan']
-
-  test('the picker offers an expense only Expenses categories and an income only Income categories', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.openRow(TX.mystery)
-    await expect(form.category('Dining')).toBeVisible()
-    for (const name of INCOME_ONLY) await expect(form.category(name)).toHaveCount(0)
-    await transactions.openRow(TX.cashDeposit)
-    for (const name of INCOME_ONLY) await expect(form.category(name)).toBeVisible()
-    await expect(form.category('Dining')).toHaveCount(0)
-  })
-
-  test('the picker follows the type chosen in the panel', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.openRow(TX.mystery)
-    await form.typeButton('Income').click()
-    await expect(form.category('Paycheck')).toBeVisible()
-    await expect(form.category('Dining')).toHaveCount(0)
-    await form.typeButton('Expense').click()
-    await expect(form.category('Dining')).toBeVisible()
-    await expect(form.category('Paycheck')).toHaveCount(0)
-  })
-
-  test('a current category from the other group stays listed and can be cleared', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.openRow(TX.refund) // an Income transaction filed under Shopping
-    await expect(form.category('Shopping')).toHaveAttribute('aria-pressed', 'true')
-    await expect(form.category('Paycheck')).toBeVisible()
-    await expect(form.category('Dining')).toHaveCount(0)
-    await form.category('Shopping').click()
-    await expect.poll(async () => (await apiTransaction(TX.refund)).category).toBeNull()
-    await expect(form.category('Shopping')).toHaveCount(0)
-  })
-
-  test('the picker while adding follows the chosen type', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.addButton.click()
-    await expect(form.category('Dining')).toBeVisible()
-    await expect(form.category('Paycheck')).toHaveCount(0)
-    await form.typeButton('Income').click()
-    await expect(form.category('Paycheck')).toBeVisible()
-    await expect(form.category('Dining')).toHaveCount(0)
-  })
-
   test('+ New puts the category in Expenses for an expense and in Income for an income', async ({ transactions }) => {
     await transactions.openRow(TX.mystery)
     await transactions.form.newCategory('Pets')
@@ -222,25 +142,6 @@ test.describe('detail panel', () => {
     await transactions.form.newCategory('Interest')
     await expect.poll(() => groupOf('Interest')).toBe('Income')
     await expect.poll(async () => (await apiTransaction(TX.cashDeposit)).category).toBe('Interest')
-  })
-
-  test('+ New follows the type chosen in the panel', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.openRow(TX.mystery)
-    await form.typeButton('Income').click()
-    await expect.poll(async () => (await apiTransaction(TX.mystery)).transaction_type).toBe('Income')
-    await form.newCategory('Refunds')
-    await expect.poll(() => groupOf('Refunds')).toBe('Income')
-  })
-
-  test('+ New while adding a transaction follows the chosen type', async ({ transactions }) => {
-    const { form } = transactions
-    await transactions.addButton.click()
-    await form.newCategory('Side Gig')
-    await expect.poll(() => groupOf('Side Gig')).toBe('Expenses')
-    await form.typeButton('Income').click()
-    await form.newCategory('Tips')
-    await expect.poll(() => groupOf('Tips')).toBe('Income')
   })
 
   test('typing an existing category name reuses it', async ({ transactions }) => {
@@ -359,27 +260,10 @@ test.describe('add a transaction', () => {
     await expect(transactions.panel.getByText('Added manually')).toBeVisible()
   })
 
-  test('income is stored positive', async ({ transactions }) => {
-    await transactions.form.submitNew({ merchant: 'Side Gig', amount: '300', type: 'Income' })
-    await transactions.expectNotice('Added Side Gig')
-    expect((await apiTransaction('Side Gig')).amount).toBe('300')
-  })
-
   test('a typed new account name is used', async ({ transactions }) => {
     await transactions.form.submitNew({ merchant: 'Cash Tip', amount: '5', account: 'Cash Wallet' })
     await transactions.expectNotice('Added Cash Tip')
     expect((await apiTransaction('Cash Tip')).original_account_name).toBe('Cash Wallet')
-  })
-
-  test('missing fields show what is missing and create nothing', async ({ transactions }) => {
-    const { form } = transactions
-    const before = (await apiTransactions()).length
-    await form.submitButton.click()
-    await expect(form.error('Enter a merchant')).toBeVisible()
-    await expect(form.error('greater than zero')).toBeVisible()
-    await form.submitNew({ merchant: 'Zero Cafe', amount: '0' })
-    await expect(form.error('greater than zero')).toBeVisible()
-    expect((await apiTransactions()).length).toBe(before)
   })
 
   test('Cancel and Escape discard the draft', async ({ page, transactions }) => {

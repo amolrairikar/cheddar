@@ -2,20 +2,11 @@ import { TX } from './data'
 import { axe, expect, test } from './fixtures'
 
 test.describe('axe scans', () => {
-  test('Transactions page has no contrast or naming violations', async ({ page, transactions }) => {
+  test('Transactions page has no contrast or naming violations, with the panel and split view open', async ({ page, transactions }) => {
     await transactions.goto()
     expect((await axe(page)).violations).toEqual([])
-  })
-
-  test('Transactions page with the panel open', async ({ page, transactions }) => {
-    await transactions.goto()
     await transactions.openRow(TX.groceries)
     expect((await axe(page)).violations).toEqual([])
-  })
-
-  test('Transactions page with the split view open', async ({ page, transactions }) => {
-    await transactions.goto()
-    await transactions.openRow('Whole Foods')
     await transactions.splitButton.click()
     await transactions.split.addPart.click()
     expect((await axe(page)).violations).toEqual([])
@@ -59,10 +50,4 @@ test.describe('keyboard and semantics', () => {
     await expect(transactions.pageButton(1)).toHaveAttribute('aria-current', 'page')
   })
 
-  test('every control has an accessible name', async ({ page, transactions }) => {
-    await transactions.goto()
-    for (const name of ['Search transactions', 'Select all on this page', 'Category', 'Account', 'Tag', 'Type', 'Rows per page']) {
-      await expect(page.getByLabel(name, { exact: true }).first()).toBeVisible()
-    }
-  })
 })

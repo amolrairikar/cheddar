@@ -73,7 +73,7 @@ jobs:
       - name: Run Compose integration tests
         run: uv run pytest -m integration --no-cov -v
 
-  # Lints and type-checks/builds the React UI.
+  # Lints, unit and component tests, and type-checks/builds the React UI.
   ui:
     needs: lockfile
     runs-on: ubuntu-latest
@@ -94,6 +94,14 @@ jobs:
 
       - name: Lint with oxlint
         run: npm run lint
+
+      # Pure logic in src/lib, in Node
+      - name: Run unit tests
+        run: npm run test:unit
+
+      # React components rendered in jsdom with Testing Library; no browser or API needed
+      - name: Run component tests
+        run: npm run test:component
 
       # Runs `tsc -b` (type check) and then the Vite production build
       - name: Type-check and build
