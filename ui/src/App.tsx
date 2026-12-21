@@ -1,4 +1,5 @@
 import { AppSidebar } from '@/components/AppSidebar'
+import { CategoriesPage } from '@/components/CategoriesPage'
 import { InvestmentsPage } from '@/components/InvestmentsPage'
 import { TransactionsPage } from '@/components/TransactionsPage'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
@@ -23,7 +24,13 @@ export default function App() {
               route === 'transactions' ? 'max-w-[1440px]' : 'max-w-[1040px]',
             )}
           >
-            {route === 'transactions' ? <TransactionsPage /> : <InvestmentsPage />}
+            {route === 'transactions' ? (
+              <TransactionsPage />
+            ) : route === 'settings/categories' ? (
+              <CategoriesPage />
+            ) : (
+              <InvestmentsPage />
+            )}
           </div>
         </SidebarInset>
       </SidebarProvider>

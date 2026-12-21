@@ -3,6 +3,7 @@ import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test as base, type Page } from '@playwright/test'
 import { API_URL, IN_RANGE } from './data'
+import { CategoriesPage } from './pages/categories'
 import { InvestmentsPage } from './pages/investments'
 import { Sidebar } from './pages/sidebar'
 import { TransactionsPage } from './pages/transactions'
@@ -33,6 +34,7 @@ export function resetDb({ extra = 0, positions = true, transactions = true }: Se
 export const test = base.extend<{
   seed: SeedOptions | undefined
   transactions: TransactionsPage
+  categories: CategoriesPage
   investments: InvestmentsPage
   sidebar: Sidebar
 }>({
@@ -43,6 +45,7 @@ export const test = base.extend<{
     await use(page)
   },
   transactions: async ({ page }, use) => use(new TransactionsPage(page)),
+  categories: async ({ page }, use) => use(new CategoriesPage(page)),
   investments: async ({ page }, use) => use(new InvestmentsPage(page)),
   sidebar: async ({ page }, use) => use(new Sidebar(page)),
 })
@@ -70,7 +73,7 @@ export async function apiTransaction(merchant: string): Promise<Record<string, a
 }
 
 /** The categories the API holds. */
-export async function apiCategories(): Promise<{ name: string; color: string | null }[]> {
+export async function apiCategories(): Promise<{ name: string; color: string | null; group: string; transaction_count: number }[]> {
   return (await (await fetch(`${API_URL}/categories`)).json()).categories
 }
 

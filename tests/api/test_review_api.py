@@ -106,7 +106,7 @@ def test_patch_unknown_category_is_422_with_detail(client, database):  # noqa: F
 
 def test_patch_new_category_after_creating_it(client, database):  # noqa: F811
     seed_transactions(database, 1)
-    client.post("/categories", json={"name": "Hobbies"})
+    client.post("/categories", json={"name": "Hobbies", "group": "Expenses"})
     assert patch(client, 1, {"category": "hobbies"}).json()["category"] == "Hobbies"
 
 
@@ -290,59 +290,100 @@ def test_restore_database_failure_is_500(client, database, monkeypatch):  # noqa
 
 # ---- categories ----
 
+DINING = {"name": "Dining", "color": "#e0742c", "group": "Expenses", "transaction_count": 0}
+EXPENSES = [
+    "Groceries", "Dining", "Transport", "Shopping", "Utilities", "Entertainment",
+    "Health & Wellness", "Travel", "Mortgage/Rent", "Gas", "Medical", "Miscellaneous",
+    "Alcohol & Bars", "Auto", "Streaming"]
+
+
+def categories(client):
+    return client.get("/categories").json()["categories"]
+
+
 def test_list_categories(client):
     response = client.get("/categories")
     assert response.status_code == 200
     items = response.json()["categories"]
-    assert len(items) == 11
+    assert len(items) == 18
     assert [i["name"] for i in items] == sorted((i["name"] for i in items), key=str.casefold)
-    assert {"name": "Dining", "color": "#e0742c"} in items
+    assert DINING in items
+    assert sorted(i["name"] for i in items if i["group"] == "Expenses") == sorted(EXPENSES)
+    assert sorted(i["name"] for i in items if i["group"] == "Income") == [
+        "Bonus", "Paycheck", "Stock Plan"]
+    names = {i["name"] for i in items}
+    assert names.isdisjoint({"Bills & Utilities", "Health", "Home", "Income", "Transfer"})
+
+
+def test_list_counts_active_transactions(client, database):  # noqa: F811
+    seed_transactions(database, 3)
+    patch(client, 1, {"category": "Dining"})
+    patch(client, 2, {"category": "Dining"})
+    client.request("DELETE", "/transactions", json={"ids": [2]})
+    assert {i["name"]: i["transaction_count"] for i in categories(client)}["Dining"] == 1
 
 
 def test_category_without_color_lists_null(client):
-    client.post("/categories", json={"name": "Pets"})
-    assert {"name": "Pets", "color": None} in client.get("/categories").json()["categories"]
+    client.post("/categories", json={"name": "Pets", "group": "Expenses"})
+    assert {"name": "Pets", "color": None, "group": "Expenses",
+            "transaction_count": 0} in categories(client)
 
 
 def test_create_category(client):
-    response = client.post("/categories", json={"name": "  Pets  ", "color": "#a35fb5"})
+    response = client.post(
+        "/categories", json={"name": "  Pets  ", "group": "Expenses", "color": "#a35fb5"})
     assert response.status_code == 201
-    assert response.json() == {"name": "Pets", "color": "#a35fb5"}
-    assert {"name": "Pets", "color": "#a35fb5"} in client.get("/categories").json()["categories"]
+    expected = {"name": "Pets", "color": "#a35fb5", "group": "Expenses", "transaction_count": 0}
+    assert response.json() == expected
+    assert expected in categories(client)
 
 
-def test_create_category_without_color(client):
-    assert client.post("/categories", json={"name": "Pets"}).json() == {
-        "name": "Pets", "color": None}
+def test_create_income_category_without_color(client):
+    assert client.post("/categories", json={"name": "Interest", "group": "Income"}).json() == {
+        "name": "Interest", "color": None, "group": "Income", "transaction_count": 0}
 
 
 @pytest.mark.parametrize("name", ["travel", "TRAVEL", " Travel "])
 def test_create_duplicate_category_is_409(client, name):
-    response = client.post("/categories", json={"name": name, "color": "#000000"})
+    response = client.post(
+        "/categories", json={"name": name, "group": "Expenses", "color": "#000000"})
     assert response.status_code == 409
     assert response.json() == {"detail": "category already exists"}
-    assert {"name": "Travel", "color": "#4b5fc4"} in client.get("/categories").json()["categories"]
+    assert {"name": "Travel", "color": "#4b5fc4", "group": "Expenses",
+            "transaction_count": 0} in categories(client)
+
+
+def test_create_duplicate_in_the_other_group_is_409(client):
+    response = client.post("/categories", json={"name": "travel", "group": "Income"})
+    assert response.status_code == 409
 
 
 @pytest.mark.parametrize("body", [
-    {"name": "   "}, {"name": ""}, {"name": "a" * 51}, {"name": "Pets", "color": "red"},
-    {"name": "Pets", "color": "#12345"}, {"name": "Pets", "color": "#12345g"},
-    {"name": "Pets", "color": "#1234567"}, {"name": "Pets", "id": 1}, {"color": "#000000"},
-    {"name": 5}, {},
+    {"name": "   ", "group": "Expenses"}, {"name": "", "group": "Expenses"},
+    {"name": "a" * 51, "group": "Expenses"}, {"name": "Pets", "group": "Expenses", "color": "red"},
+    {"name": "Pets", "group": "Expenses", "color": "#12345"},
+    {"name": "Pets", "group": "Expenses", "color": "#12345g"},
+    {"name": "Pets", "group": "Expenses", "color": "#1234567"},
+    {"name": "Pets", "group": "Expenses", "id": 1}, {"color": "#000000", "group": "Income"},
+    {"name": 5, "group": "Expenses"}, {},
+    {"name": "Pets"}, {"name": "Pets", "group": None}, {"name": "Pets", "group": "Other"},
+    {"name": "Pets", "group": "income"}, {"name": "Pets", "group": "expenses"},
 ])
 def test_create_category_invalid_is_422(client, body):
     assert client.post("/categories", json=body).status_code == 422
-    assert len(client.get("/categories").json()["categories"]) == 11
+    assert len(categories(client)) == 18
 
 
 def test_create_category_name_at_the_limit(client):
-    assert client.post("/categories", json={"name": "a" * 50}).status_code == 201
+    assert client.post(
+        "/categories", json={"name": "a" * 50, "group": "Expenses"}).status_code == 201
 
 
 def test_create_category_is_not_blocked_by_a_refresh(client):
     assert main._refresh_lock.acquire(blocking=False)
     try:
-        assert client.post("/categories", json={"name": "Pets"}).status_code == 201
+        assert client.post(
+            "/categories", json={"name": "Pets", "group": "Expenses"}).status_code == 201
     finally:
         main._refresh_lock.release()
 
@@ -353,9 +394,136 @@ def test_category_database_failures_are_500(client, monkeypatch):
 
     monkeypatch.setattr(db, "list_categories", boom)
     monkeypatch.setattr(db, "create_category", boom)
+    monkeypatch.setattr(db, "update_category", boom)
+    monkeypatch.setattr(db, "delete_category", boom)
     response = client.get("/categories")
     assert response.status_code == 500
     assert response.json() == {"detail": "could not read categories from the database"}
-    response = client.post("/categories", json={"name": "Pets"})
+    response = client.post("/categories", json={"name": "Pets", "group": "Expenses"})
     assert response.status_code == 500
     assert response.json() == {"detail": "could not add the category to the database"}
+    response = client.patch("/categories/Dining", json={"color": "#112233"})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "could not update the category in the database"}
+    response = client.delete("/categories/Dining")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "could not delete the category from the database"}
+
+
+# ---- update and delete categories ----
+
+def test_update_category_color(client):
+    response = client.patch("/categories/Dining", json={"color": "#112233"})
+    assert response.status_code == 200
+    assert response.json() == {**DINING, "color": "#112233"}
+    assert {**DINING, "color": "#112233"} in categories(client)
+
+
+def test_update_category_clears_color(client):
+    assert client.patch("/categories/Dining", json={"color": None}).json()["color"] is None
+
+
+def test_update_category_matches_name_ignoring_case(client):
+    assert client.patch("/categories/dining", json={"color": "#112233"}).status_code == 200
+
+
+def test_rename_category_renames_all_its_transactions(client, database):  # noqa: F811
+    seed_transactions(database, 3)
+    for i in (1, 2, 3):
+        patch(client, i, {"category": "Dining"})
+    client.request("DELETE", "/transactions", json={"ids": [3]})
+    response = client.patch("/categories/Dining", json={"name": "  Eating Out  "})
+    assert response.status_code == 200
+    assert response.json() == {**DINING, "name": "Eating Out", "transaction_count": 2}
+    assert "Dining" not in {i["name"] for i in categories(client)}
+    assert {t["category"] for t in client.get("/transactions").json()["transactions"]} == {
+        "Eating Out"}
+    client.post("/transactions/restore", json={"ids": [3]})
+    assert {t["category"] for t in client.get("/transactions").json()["transactions"]} == {
+        "Eating Out"}
+
+
+def test_update_category_with_a_slash_in_its_name(client):
+    response = client.patch("/categories/Mortgage%2FRent", json={"color": "#112233"})
+    assert response.status_code == 200
+    assert response.json()["name"] == "Mortgage/Rent"
+    assert client.delete("/categories/Mortgage%2FRent").status_code == 204
+    assert "Mortgage/Rent" not in {i["name"] for i in categories(client)}
+
+
+def test_update_category_case_only_rename(client):
+    assert client.patch("/categories/travel", json={"name": "Trips"}).status_code == 200
+    response = client.patch("/categories/trips", json={"name": "TRIPS"})
+    assert response.status_code == 200 and response.json()["name"] == "TRIPS"
+
+
+@pytest.mark.parametrize("name", ["travel", "Bonus"])
+def test_rename_to_a_taken_name_is_409(client, name):
+    response = client.patch("/categories/Dining", json={"name": name})
+    assert response.status_code == 409
+    assert response.json() == {"detail": "category already exists"}
+    assert DINING in categories(client)
+
+
+def test_update_unknown_category_is_404(client):
+    response = client.patch("/categories/Nothing", json={"color": "#112233"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "category not found"}
+
+
+@pytest.mark.parametrize("body", [
+    {"group": "Income"}, {"name": "Dining", "group": "Expenses"}, {}, {"name": "   "},
+    {"name": "a" * 51}, {"name": None}, {"color": "red"}, {"color": "#12345"}, {"id": 1},
+    {"name": 5}, [], "x",
+])
+def test_update_category_invalid_is_422(client, body):
+    assert client.patch("/categories/Dining", json=body).status_code == 422
+    assert DINING in categories(client)
+
+
+def test_update_category_without_a_body_is_422(client):
+    assert client.patch("/categories/Dining").status_code == 422
+
+
+def test_group_cannot_be_changed(client):
+    client.patch("/categories/Bonus", json={"group": "Expenses"})
+    assert {i["name"]: i["group"] for i in categories(client)}["Bonus"] == "Income"
+
+
+def test_delete_category_uncategorizes_transactions(client, database):  # noqa: F811
+    seed_transactions(database, 3)
+    for i in (1, 2, 3):
+        patch(client, i, {"category": "Streaming"})
+    client.request("DELETE", "/transactions", json={"ids": [3]})
+    response = client.delete("/categories/streaming")
+    assert response.status_code == 204 and response.content == b""
+    assert "Streaming" not in {i["name"] for i in categories(client)}
+    assert {t["category"] for t in client.get("/transactions").json()["transactions"]} == {None}
+
+
+def test_deleted_default_stays_deleted(client):
+    assert client.delete("/categories/Streaming").status_code == 204
+    assert "Streaming" not in {i["name"] for i in categories(client)}  # the next open seeds again
+
+
+def test_delete_unknown_category_is_404(client):
+    response = client.delete("/categories/Nothing")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "category not found"}
+
+
+def test_update_and_delete_are_not_blocked_by_a_refresh(client):
+    assert main._refresh_lock.acquire(blocking=False)
+    try:
+        assert client.patch("/categories/Dining", json={"color": "#112233"}).status_code == 200
+        assert client.delete("/categories/Dining").status_code == 204
+    finally:
+        main._refresh_lock.release()
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_category_update_and_delete_allowed_cross_origin(client, method):
+    response = client.options("/categories/Dining", headers={
+        "Origin": "http://127.0.0.1:3000", "Access-Control-Request-Method": method})
+    assert response.status_code == 200
+    assert method in response.headers["access-control-allow-methods"]

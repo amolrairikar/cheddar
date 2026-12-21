@@ -574,7 +574,7 @@ def test_update_replaces_and_clears_tags(client, database):
     seed_transactions(database, 1)
     patch(client, 1, {"tags": ["a", "b"]})
     assert patch(client, 1, {"tags": [" c ", "c"]}).json()["tags"] == ["c"]
-    assert patch(client, 1, {"category": "Home"}).json()["tags"] == ["c"]
+    assert patch(client, 1, {"category": "Mortgage/Rent"}).json()["tags"] == ["c"]
     assert patch(client, 1, {"tags": []}).json()["tags"] == []
 
 
@@ -611,8 +611,8 @@ def test_update_invalid_body_is_422(client, database, body):
 
 
 @pytest.mark.parametrize("body", [
-    r'''{"category": "Home", "merchant": "\ud800"}''', r'''{"category": "\ud800"}''',
-    r'''{"category": "Home", "tags": ["ok", "\ud800"]}''',
+    r'''{"category": "Mortgage/Rent", "merchant": "\ud800"}''', r'''{"category": "\ud800"}''',
+    r'''{"category": "Mortgage/Rent", "tags": ["ok", "\ud800"]}''',
 ])
 def test_update_unpaired_surrogate_is_422_and_changes_nothing(client, database, body):
     seed_transactions(database, 1)
@@ -652,7 +652,7 @@ def test_update_deleted_transaction_is_404(client, database):
     seed_transactions(database, 1)
     delete(client, {"ids": [1]})
     [before] = stored(client, deleted="true")
-    assert patch(client, 1, {"category": "Home", "tags": ["a"]}).status_code == 404
+    assert patch(client, 1, {"category": "Mortgage/Rent", "tags": ["a"]}).status_code == 404
     assert stored(client, deleted="true") == [before]
 
 
@@ -666,7 +666,7 @@ def test_update_database_failure_is_500_and_changes_nothing(client, database, mo
         raise sqlite3.OperationalError("disk full")
 
     monkeypatch.setattr(db, "update_transaction", boom)
-    response = patch(client, 1, {"category": "Home", "tags": ["a"]})
+    response = patch(client, 1, {"category": "Mortgage/Rent", "tags": ["a"]})
     assert response.status_code == 500
     assert response.json() == {"detail": "could not update the transaction in the database"}
     assert stored(client) == [before]
@@ -676,7 +676,7 @@ def test_update_during_refresh_is_not_blocked(client, database):
     seed_transactions(database, 1)
     assert main._refresh_lock.acquire(blocking=False)
     try:
-        response = patch(client, 1, {"category": "Home"})
+        response = patch(client, 1, {"category": "Mortgage/Rent"})
     finally:
         main._refresh_lock.release()
     assert response.status_code == 200
@@ -685,7 +685,7 @@ def test_update_during_refresh_is_not_blocked(client, database):
 def test_edits_survive_refresh_of_same_email(client):
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
     client.post("/refresh")
-    edited = patch(client, 1, {"merchant": "Mine", "amount": "-1", "category": "Home",
+    edited = patch(client, 1, {"merchant": "Mine", "amount": "-1", "category": "Mortgage/Rent",
                                "transaction_type": "Expense", "tags": ["t"]}).json()
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
     assert client.post("/refresh").status_code == 200
@@ -863,6 +863,7 @@ def test_cors_preflight_allows_put():
 @pytest.mark.parametrize("method, path", [
     ("PATCH", "/transactions/1"), ("POST", "/transactions"), ("DELETE", "/transactions"),
     ("POST", "/transactions/restore"), ("POST", "/categories"),
+    ("PATCH", "/categories/Dining"), ("DELETE", "/categories/Dining"),
 ])
 def test_cors_preflight_allows_changing_data(method, path):
     client = TestClient(main.app)

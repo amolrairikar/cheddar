@@ -349,7 +349,7 @@ def test_filter_dates_are_inclusive_utc_days(conn):
 def test_filter_text_ignores_case_beyond_ascii_and_is_literal(conn):
     db.save_transaction(conn, tx(merchant="CAFÉ 100%_OFF", account="Épargne"), "<a@x>")
     db.save_transaction(conn, tx(merchant="Cafe 100 XOFF"), "<b@x>")
-    db.create_category(conn, "Straße", None)
+    db.create_category(conn, "Straße", None, "Expenses")
     db.update_transaction(conn, 1, {"category": "Straße", "tags": ["Été"]})
     assert ids(conn, merchants=["café"]) == [1]
     assert ids(conn, merchants=["%_"]) == [1]
@@ -673,12 +673,189 @@ def test_rebuild_skipped_when_another_connection_already_did_it(tmp_path, monkey
     raw.close()
 
 
+EXPENSE_DEFAULTS = [
+    "Groceries", "Dining", "Transport", "Shopping", "Utilities", "Entertainment",
+    "Health & Wellness", "Travel", "Mortgage/Rent", "Gas", "Medical", "Miscellaneous",
+    "Alcohol & Bars", "Auto", "Streaming"]
+INCOME_DEFAULTS = ["Paycheck", "Bonus", "Stock Plan"]
+
+
+def by_name(conn):
+    return {c["name"]: c for c in db.list_categories(conn)}
+
+
 def test_default_categories_on_new_database(conn):
-    assert db.list_categories(conn) == sorted(
-        ({"name": n, "color": c} for n, c in db.DEFAULT_CATEGORIES),
-        key=lambda i: i["name"].casefold())
-    assert len(db.DEFAULT_CATEGORIES) == 11
-    assert all(c["color"].startswith("#") for c in db.list_categories(conn))
+    found = by_name(conn)
+    assert len(db.DEFAULT_CATEGORIES) == 18 == len(found)
+    assert sorted(n for n, c in found.items() if c["group"] == "Expenses") == sorted(EXPENSE_DEFAULTS)
+    assert sorted(n for n, c in found.items() if c["group"] == "Income") == sorted(INCOME_DEFAULTS)
+    assert all(c["color"].startswith("#") and c["transaction_count"] == 0 for c in found.values())
+    for old in ("Bills & Utilities", "Health", "Home", "Income", "Transfer"):
+        assert old not in found
+    names = [c["name"] for c in db.list_categories(conn)]
+    assert names == sorted(names, key=str.casefold)
+
+
+def test_kept_default_colors(conn):
+    found = by_name(conn)
+    assert found["Utilities"]["color"] == "#7a6a4f"
+    assert found["Health & Wellness"]["color"] == "#2f9e9a"
+    assert found["Mortgage/Rent"]["color"] == "#b5832d"
+
+
+def make_pre_group_db(path):
+    """A database from before categories had groups: old defaults, a custom one, no groups."""
+    make_pre_review_db(path)
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.execute("CREATE TABLE categories (name TEXT PRIMARY KEY COLLATE NOCASE, color TEXT)")
+        raw.executemany("INSERT INTO categories VALUES (?, ?)", [
+            ("Dining", "#111111"), ("Bills & Utilities", "#7a6a4f"), ("Home", "#b5832d"),
+            ("Health", "#2f9e9a"), ("Income", "#2f6b2f"), ("Bonus", None)])
+        raw.executemany(
+            "INSERT INTO transactions (id, source_email_id, original_merchant, original_amount,"
+            " original_account_name, transaction_timestamp)"
+            " VALUES (?, ?, 'M', '1.00', 'Chase 1234', '2026-10-29T22:01:51+00:00')",
+            [(2, "<2@x>"), (3, "<3@x>"), (4, "<4@x>")])
+
+
+def test_database_without_groups_is_upgraded(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    with closing(db.connect(path)) as c:
+        found = by_name(c)
+    assert found["Dining"]["group"] == "Expenses"
+    assert found["Dining"]["color"] == "#111111"  # a present category is not changed
+    for name in ("Utilities", "Mortgage/Rent", "Health & Wellness", "Gas", "Streaming"):
+        assert found[name]["group"] == "Expenses"
+    for name in ("Paycheck", "Stock Plan"):
+        assert found[name]["group"] == "Income"
+    assert found["Bonus"]["group"] == "Expenses" and found["Bonus"]["color"] is None
+    assert sum(n == "Bonus" for n in found) == 1
+
+
+def set_categories(path, assignments):
+    """Put the pre-review database's transactions (by id) in the given categories."""
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.executemany("UPDATE transactions SET category = ? WHERE id = ?",
+                        [(c, i) for i, c in assignments])
+
+
+def stored_categories(path):
+    with closing(sqlite3.connect(path)) as raw:
+        return dict(raw.execute("SELECT id, category FROM transactions"))
+
+
+def test_original_defaults_are_migrated(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    set_categories(path, [(1, "Bills & Utilities"), (2, "Home"), (3, "Health"), (4, "Income"),
+                          (5, "Dining")])
+    with closing(db.connect(path)) as c:
+        found = by_name(c)
+    # Renamed, keeping the color the old row had.
+    for gone in ("Bills & Utilities", "Home", "Health", "Income", "Transfer"):
+        assert gone not in found
+    assert found["Utilities"]["color"] == "#7a6a4f" and found["Utilities"]["transaction_count"] == 1
+    assert found["Mortgage/Rent"]["transaction_count"] == 1
+    assert found["Health & Wellness"]["transaction_count"] == 1
+    assert found["Dining"]["transaction_count"] == 0  # its only transaction (5) is deleted
+    assert len(found) == 18
+    stored = stored_categories(path)
+    assert [stored[i] for i in (1, 2, 3, 4, 5)] == [
+        "Utilities", "Mortgage/Rent", "Health & Wellness", None, "Dining"]
+
+
+def test_migration_keeps_a_customized_color(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.execute("UPDATE categories SET color = '#abcdef' WHERE name = 'Home'")
+    with closing(db.connect(path)) as c:
+        assert by_name(c)["Mortgage/Rent"]["color"] == "#abcdef"
+
+
+def test_migration_merges_into_a_category_that_already_exists(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.execute("INSERT INTO categories VALUES ('Mortgage/Rent', '#999999')")
+    set_categories(path, [(1, "Home"), (2, "Home"), (3, "Mortgage/Rent")])
+    with closing(db.connect(path)) as c:
+        found = by_name(c)
+    assert "Home" not in found
+    assert found["Mortgage/Rent"]["transaction_count"] == 3
+    assert found["Mortgage/Rent"]["color"] == "#999999"
+    assert [n for n in found if n.casefold() == "mortgage/rent"] == ["Mortgage/Rent"]
+
+
+def test_migration_matches_names_ignoring_case_and_moves_deleted_transactions(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.execute("UPDATE categories SET name = 'health' WHERE name = 'Health'")
+        raw.execute("UPDATE transactions SET deleted_at = '2026-11-01T00:00:00+00:00' WHERE id = 1")
+    set_categories(path, [(1, "HEALTH"), (2, "health"), (3, "tRaNsFeR")])
+    with closing(db.connect(path)) as c:
+        found = by_name(c)
+        assert "health" not in found and "Health" not in found
+        assert found["Health & Wellness"]["transaction_count"] == 1  # id 1 is deleted
+    stored = stored_categories(path)
+    assert [stored[i] for i in (1, 2, 3)] == ["Health & Wellness", "Health & Wellness", None]
+
+
+def test_migration_changes_nothing_else_about_transactions(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    set_categories(path, [(1, "Income")])
+    with closing(sqlite3.connect(path)) as raw:
+        before = raw.execute(
+            "SELECT id, original_merchant, merchant, amount, friendly_account_name, deleted_at"
+            " FROM transactions ORDER BY id").fetchall()
+    with closing(db.connect(path)):
+        pass
+    with closing(sqlite3.connect(path)) as raw:
+        assert raw.execute(
+            "SELECT id, original_merchant, merchant, amount, friendly_account_name, deleted_at"
+            " FROM transactions ORDER BY id").fetchall() == before
+
+
+def test_migration_runs_once(tmp_path):
+    path = str(tmp_path / "t.db")
+    with closing(db.connect(path)) as c, c:
+        db.create_category(c, "Home", None, "Expenses")
+        db.create_category(c, "Income", None, "Expenses")
+        db.save_transaction(c, tx(), "<a@x>")
+        db.update_transaction(c, 1, {"category": "Home"})
+    with closing(db.connect(path)) as c:
+        found = by_name(c)
+        assert found["Home"]["transaction_count"] == 1 and "Income" in found
+
+
+def test_migration_on_a_new_database_only_records_itself(conn):
+    assert rows(conn, "SELECT id FROM category_migrations") == [("original-defaults",)]
+    assert len(db.list_categories(conn)) == 18
+
+
+def test_failed_migration_changes_and_records_nothing(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    set_categories(path, [(1, "Home"), (2, "Income")])
+    with closing(sqlite3.connect(path)) as setup, setup:
+        setup.execute("CREATE TRIGGER boom BEFORE DELETE ON categories "
+                      "WHEN OLD.name = 'Income' BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    with pytest.raises(sqlite3.Error):
+        db.connect(path)
+    with closing(sqlite3.connect(path)) as check:
+        assert dict(check.execute("SELECT id, category FROM transactions WHERE id IN (1, 2)")) == {
+            1: "Home", 2: "Income"}
+        names = {r[0] for r in check.execute("SELECT name FROM categories")}
+        assert {"Home", "Income"} <= names and "Mortgage/Rent" not in names
+        assert check.execute("SELECT count(*) FROM category_migrations").fetchone() == (0,)
+    with closing(sqlite3.connect(path)) as setup, setup:
+        setup.execute("DROP TRIGGER boom")
+    with closing(db.connect(path)) as c:
+        assert stored_categories(path)[1] == "Mortgage/Rent"
+        assert "Home" not in by_name(c)
 
 
 def test_used_categories_are_added_on_open(tmp_path):
@@ -689,7 +866,8 @@ def test_used_categories_are_added_on_open(tmp_path):
                         [("Pets", 1), ("pets", 5)])
     with closing(db.connect(path)) as c:
         found = [i for i in db.list_categories(c) if i["name"].casefold() == "pets"]
-        assert found == [{"name": "Pets", "color": None}]
+        assert found == [{"name": "Pets", "color": None, "group": "Expenses",
+                          "transaction_count": 1}]
 
 
 def test_customized_default_survives_reopen(tmp_path):
@@ -697,7 +875,28 @@ def test_customized_default_survives_reopen(tmp_path):
     with closing(db.connect(path)) as c, c:
         c.execute("UPDATE categories SET color = '#000000' WHERE name = 'Dining'")
     with closing(db.connect(path)) as c:
-        assert {"name": "Dining", "color": "#000000"} in db.list_categories(c)
+        dining = by_name(c)["Dining"]
+        assert dining["color"] == "#000000" and dining["group"] == "Expenses"
+
+
+def test_deleted_and_renamed_defaults_do_not_come_back(tmp_path):
+    path = str(tmp_path / "t.db")
+    with closing(db.connect(path)) as c, c:
+        db.delete_category(c, "Streaming")
+        db.update_category(c, "Dining", {"name": "Eating Out"})
+    for _ in range(2):
+        with closing(db.connect(path)) as c:
+            found = by_name(c)
+            assert "Streaming" not in found and "Dining" not in found
+            assert "Eating Out" in found and len(found) == 17
+
+
+def test_default_is_not_added_over_an_existing_name(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_group_db(path)
+    with closing(db.connect(path)) as c:
+        assert [n for n in by_name(c) if n.casefold() == "bonus"] == ["Bonus"]
+        assert by_name(c)["Bonus"]["group"] == "Expenses"
 
 
 def test_category_names_unique_ignoring_case(conn):
@@ -705,30 +904,148 @@ def test_category_names_unique_ignoring_case(conn):
         conn.execute("INSERT INTO categories (name) VALUES ('travel')")
 
 
+def test_category_group_must_be_income_or_expenses(conn):
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO categories (name, category_group) VALUES ('X', 'Other')")
+
+
 def test_create_category(conn):
-    assert db.create_category(conn, "Pets", "#a35fb5") == {"name": "Pets", "color": "#a35fb5"}
-    assert db.create_category(conn, "Zoo", None) == {"name": "Zoo", "color": None}
+    assert db.create_category(conn, "Pets", "#a35fb5", "Expenses") == {
+        "name": "Pets", "color": "#a35fb5", "group": "Expenses", "transaction_count": 0}
+    assert db.create_category(conn, "Interest", None, "Income")["group"] == "Income"
     names = [c["name"] for c in db.list_categories(conn)]
     assert names == sorted(names, key=str.casefold)
     assert "Pets" in names
+    with pytest.raises(ValueError):
+        db.create_category(conn, "X", None, "Other")
 
 
 @pytest.mark.parametrize("name", ["travel", "TRAVEL", "Travel"])
 def test_create_category_rejects_duplicates_ignoring_case(conn, name):
     with pytest.raises(db.DuplicateCategoryError):
-        db.create_category(conn, name, None)
+        db.create_category(conn, name, None, "Expenses")
+
+
+def test_create_category_rejects_a_name_used_in_the_other_group(conn):
+    with pytest.raises(db.DuplicateCategoryError):
+        db.create_category(conn, "bonus", None, "Expenses")
 
 
 def test_create_category_rejects_non_ascii_duplicates(conn):
-    db.create_category(conn, "Café", None)
+    db.create_category(conn, "Café", None, "Expenses")
     with pytest.raises(db.DuplicateCategoryError):
-        db.create_category(conn, "CAFÉ", None)
+        db.create_category(conn, "CAFÉ", None, "Expenses")
 
 
 def test_resolve_category_uses_list_spelling(conn):
-    assert db.resolve_category(conn, "bills & UTILITIES") == "Bills & Utilities"
+    assert db.resolve_category(conn, "utilities") == "Utilities"
     with pytest.raises(db.UnknownCategoryError):
         db.resolve_category(conn, "Hobbies")
+
+
+def put_in_category(conn, category, n=3, deleted=1):
+    """Store ``n`` transactions in ``category`` and soft-delete ``deleted`` of them."""
+    ids = []
+    for i in range(n):
+        db.save_transaction(conn, tx(merchant=f"M{category}{i}"), f"<{category}{i}@x>")
+        tid = conn.execute("SELECT max(id) FROM transactions").fetchone()[0]
+        db.update_transaction(conn, tid, {"category": category})
+        ids.append(tid)
+    db.soft_delete_transactions(conn, ids[:deleted])
+    return ids
+
+
+def categories_of(conn, ids):
+    return [conn.execute("SELECT category FROM transactions WHERE id = ?", (i,)).fetchone()[0]
+            for i in ids]
+
+
+def test_transaction_count_counts_active_transactions_only(conn):
+    put_in_category(conn, "Dining", n=4, deleted=1)
+    assert by_name(conn)["Dining"]["transaction_count"] == 3
+
+
+def test_update_category_color_only(conn):
+    ids = put_in_category(conn, "Dining")
+    item = db.update_category(conn, "dining", {"color": "#112233"})
+    assert item == {"name": "Dining", "color": "#112233", "group": "Expenses",
+                    "transaction_count": 2}
+    assert categories_of(conn, ids) == ["Dining"] * 3
+    assert db.update_category(conn, "Dining", {"color": None})["color"] is None
+
+
+def test_rename_category_renames_its_transactions_deleted_ones_too(conn):
+    ids = put_in_category(conn, "Dining")
+    other = put_in_category(conn, "Travel", n=1, deleted=0)
+    item = db.update_category(conn, "Dining", {"name": "Eating Out"})
+    assert item["name"] == "Eating Out" and item["transaction_count"] == 2
+    assert categories_of(conn, ids) == ["Eating Out"] * 3
+    assert categories_of(conn, other) == ["Travel"]
+    assert "Dining" not in by_name(conn)
+
+
+def test_rename_keeps_review_state_and_group(conn):
+    [tid] = put_in_category(conn, "Gas", n=1, deleted=0)
+    db.update_transaction(conn, tid, {"notes": "n"})
+    before = rows(conn, f"SELECT reviewed_at, notes FROM transactions WHERE id = {tid}")
+    assert db.update_category(conn, "Gas", {"name": "Fuel"})["group"] == "Expenses"
+    assert rows(conn, f"SELECT reviewed_at, notes FROM transactions WHERE id = {tid}") == before
+
+
+def test_rename_can_change_only_the_case(conn):
+    ids = put_in_category(conn, "Travel", n=1, deleted=0)
+    assert db.update_category(conn, "Travel", {"name": "TRAVEL"})["name"] == "TRAVEL"
+    assert categories_of(conn, ids) == ["TRAVEL"]
+
+
+def test_rename_to_another_category_is_rejected(conn):
+    ids = put_in_category(conn, "Dining")
+    with pytest.raises(db.DuplicateCategoryError):
+        db.update_category(conn, "Dining", {"name": "travel"})
+    with pytest.raises(db.DuplicateCategoryError):
+        db.update_category(conn, "Dining", {"name": "Bonus"})  # in the other group
+    assert categories_of(conn, ids) == ["Dining"] * 3
+
+
+def test_update_and_delete_unknown_category(conn):
+    with pytest.raises(db.UnknownCategoryError):
+        db.update_category(conn, "Nothing", {"color": "#112233"})
+    with pytest.raises(db.UnknownCategoryError):
+        db.delete_category(conn, "Nothing")
+
+
+def test_delete_category_uncategorizes_its_transactions(conn):
+    ids = put_in_category(conn, "Streaming", n=3, deleted=1)
+    other = put_in_category(conn, "Gas", n=1, deleted=0)
+    db.delete_category(conn, "streaming")
+    assert "Streaming" not in by_name(conn)
+    assert categories_of(conn, ids) == [None] * 3
+    assert categories_of(conn, other) == ["Gas"]
+
+
+def break_transaction_updates(conn):
+    conn.commit()  # keep the setup, so the failed change is all that rolls back
+    conn.execute("CREATE TRIGGER boom BEFORE UPDATE ON transactions "
+                 "BEGIN SELECT RAISE(ABORT, 'boom'); END")
+
+
+def test_failed_rename_changes_nothing(conn):
+    ids = put_in_category(conn, "Dining")
+    break_transaction_updates(conn)
+    with pytest.raises(sqlite3.Error), conn:
+        db.update_category(conn, "Dining", {"name": "Eating Out", "color": "#112233"})
+    assert "Dining" in by_name(conn) and "Eating Out" not in by_name(conn)
+    assert by_name(conn)["Dining"]["color"] != "#112233"
+    assert categories_of(conn, ids) == ["Dining"] * 3
+
+
+def test_failed_delete_changes_nothing(conn):
+    ids = put_in_category(conn, "Dining")
+    break_transaction_updates(conn)
+    with pytest.raises(sqlite3.Error), conn:
+        db.delete_category(conn, "Dining")
+    assert "Dining" in by_name(conn)
+    assert categories_of(conn, ids) == ["Dining"] * 3
 
 
 def test_new_transaction_needs_review_with_no_notes_or_date(conn):

@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
 
-export type Route = 'investments' | 'transactions'
+export type Route = 'investments' | 'transactions' | 'settings/categories'
 
 /** The page a URL hash selects; no hash or an unknown one selects Investments. */
 export function parseRoute(hash: string): Route {
   const name = hash.replace(/^#\/?/, '').toLowerCase()
-  return name === 'transactions' ? 'transactions' : 'investments'
+  if (name === 'transactions' || name === 'settings/categories') return name
+  return 'investments'
 }
 
 function subscribe(onChange: () => void): () => void {

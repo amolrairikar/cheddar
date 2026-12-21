@@ -1,4 +1,11 @@
-import { ArrowLeftRight, LayoutDashboard, TrendingUp, type LucideIcon } from 'lucide-react'
+import {
+  ArrowLeftRight,
+  LayoutDashboard,
+  Settings,
+  Tag,
+  TrendingUp,
+  type LucideIcon,
+} from 'lucide-react'
 import { Logo } from '@/components/Logo'
 import type { Route } from '@/lib/route'
 import {
@@ -6,6 +13,7 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -55,6 +63,32 @@ export function AppSidebar({ route }: { route: Route }) {
                 </SidebarMenuItem>
                 )
               })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel className="gap-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            <Settings aria-hidden />
+            Settings
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu aria-label="Settings">
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className="ml-3.5 h-10 w-[calc(100%-0.875rem)] text-[15px] group-data-[collapsible=icon]:ml-0 group-data-[collapsible=icon]:w-8"
+                  isActive={route === 'settings/categories'}
+                  tooltip="Categories"
+                  render={
+                    <a
+                      href="#settings/categories"
+                      aria-current={route === 'settings/categories' ? 'page' : undefined}
+                    />
+                  }
+                >
+                  <Tag />
+                  <span>Categories</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
