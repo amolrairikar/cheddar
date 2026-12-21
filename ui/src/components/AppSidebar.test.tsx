@@ -4,7 +4,7 @@ import { AppSidebar } from '@/components/AppSidebar'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
-function renderSidebar(route: 'investments' | 'recurring') {
+function renderSidebar(route: 'dashboard' | 'investments' | 'recurring') {
   // The sidebar reads the viewport width through matchMedia.
   window.matchMedia ??= ((query: string) => ({
     matches: false, media: query, onchange: null,
@@ -33,5 +33,21 @@ describe('Recurring entry', () => {
   it('is not current on another page', () => {
     renderSidebar('investments')
     expect(screen.getByRole('link', { name: 'Recurring' })).not.toHaveAttribute('aria-current')
+  })
+})
+
+describe('Dashboard entry', () => {
+  it('links to #dashboard and is current only on the dashboard', () => {
+    renderSidebar('dashboard')
+    const link = screen.getByRole('link', { name: 'Dashboard' })
+    expect(link).toHaveAttribute('href', '#dashboard')
+    expect(link).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Investments' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('is not current on another page, where Investments is', () => {
+    renderSidebar('investments')
+    expect(screen.getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: 'Investments' })).toHaveAttribute('aria-current', 'page')
   })
 })

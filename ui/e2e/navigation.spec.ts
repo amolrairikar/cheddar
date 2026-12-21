@@ -1,10 +1,17 @@
 import { expect, test } from './fixtures'
 
 test.describe('routing and sidebar', () => {
-  test('defaults to Investments with its entry marked current', async ({ sidebar, investments }) => {
+  test('defaults to the Dashboard with its entry marked current', async ({ page, sidebar }) => {
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()
+    await expect(sidebar.link('Dashboard')).toHaveAttribute('aria-current', 'page')
+    await expect(sidebar.link('Investments')).not.toHaveAttribute('aria-current')
+  })
+
+  test('#investments opens Investments with its entry marked current', async ({ sidebar, investments }) => {
     await investments.goto()
     await expect(sidebar.link('Investments')).toHaveAttribute('aria-current', 'page')
-    await expect(sidebar.link('Transactions')).not.toHaveAttribute('aria-current')
+    await expect(sidebar.link('Dashboard')).not.toHaveAttribute('aria-current')
   })
 
   test('#transactions opens the Transactions page', async ({ sidebar, transactions }) => {
@@ -13,9 +20,9 @@ test.describe('routing and sidebar', () => {
     await expect(sidebar.link('Investments')).not.toHaveAttribute('aria-current')
   })
 
-  test('an unknown hash falls back to Investments', async ({ page, investments }) => {
+  test('an unknown hash falls back to the Dashboard', async ({ page }) => {
     await page.goto('/#nonsense')
-    await expect(investments.growth).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()
   })
 
   test('sidebar links switch pages and back/forward follow', async ({ page, sidebar, investments, transactions }) => {

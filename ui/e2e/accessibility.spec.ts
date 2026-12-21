@@ -12,6 +12,17 @@ test.describe('axe scans', () => {
     expect((await axe(page)).violations).toEqual([])
   })
 
+  test('Dashboard has no contrast or naming violations, with a day hovered and the panel open', async ({ page, dashboard }) => {
+    await dashboard.goto()
+    expect((await axe(page)).violations).toEqual([])
+    await dashboard.hoverDay('Monthly spending', 19)
+    await expect(dashboard.tooltip('Monthly spending')).toBeVisible()
+    expect((await axe(page)).violations).toEqual([])
+    await dashboard.reviewRows().first().getByRole('button').click()
+    await expect(dashboard.dialog).toBeVisible()
+    expect((await axe(page)).violations).toEqual([])
+  })
+
   test('Investments page has no contrast or naming violations', async ({ page, investments }) => {
     await investments.goto()
     expect((await axe(page)).violations).toEqual([])

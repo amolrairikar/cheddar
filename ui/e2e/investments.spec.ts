@@ -98,14 +98,14 @@ test.describe('rename an account inline', () => {
 test.describe('states', () => {
   test('shows a loading state while positions load', async ({ page, investments }) => {
     await delayRoute(page, '**/positions?*', 800)
-    await page.goto('/')
+    await page.goto('/#investments')
     await expect(page.getByRole('region', { name: 'Loading investments' })).toBeVisible()
     await expect(investments.growth).toBeVisible()
   })
 
   test('shows an error and retries on request', async ({ page, investments }) => {
     const api = await failRouteUntilRecovered(page, '**/positions?*')
-    await page.goto('/')
+    await page.goto('/#investments')
     await expect(page.getByRole('alert').filter({ hasText: 'Couldn’t load your investments' })).toBeVisible()
     api.recover()
     await page.getByRole('button', { name: 'Try again' }).click()
@@ -116,7 +116,7 @@ test.describe('states', () => {
     test.use({ seed: { positions: false } })
 
     test('shows the empty state instead of a chart or table', async ({ page, investments }) => {
-      await page.goto('/')
+      await page.goto('/#investments')
       await expect(page.getByText('No investments yet')).toBeVisible()
       await expect(investments.growth).toHaveCount(0)
       await expect(page.getByRole('table')).toHaveCount(0)

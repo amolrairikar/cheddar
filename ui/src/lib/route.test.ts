@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { openIdFromHash, parseRoute } from './route'
+import { openIdFromHash, parseRoute, tabFromHash } from './route'
 
 describe('parseRoute', () => {
   it('knows every page', () => {
+    expect(parseRoute('#dashboard')).toBe('dashboard')
     expect(parseRoute('#investments')).toBe('investments')
     expect(parseRoute('#transactions')).toBe('transactions')
     expect(parseRoute('#recurring')).toBe('recurring')
@@ -10,16 +11,16 @@ describe('parseRoute', () => {
     expect(parseRoute('#/Settings/Categories')).toBe('settings/categories')
   })
 
-  it('defaults to investments for an empty hash', () => {
-    expect(parseRoute('')).toBe('investments')
-    expect(parseRoute('#')).toBe('investments')
+  it('defaults to the dashboard for an empty hash', () => {
+    expect(parseRoute('')).toBe('dashboard')
+    expect(parseRoute('#')).toBe('dashboard')
   })
 
-  it('defaults to investments for an unknown hash', () => {
-    expect(parseRoute('#nowhere')).toBe('investments')
-    expect(parseRoute('#transactionsx')).toBe('investments')
-    expect(parseRoute('#settings')).toBe('investments')
-    expect(parseRoute('#settings/other')).toBe('investments')
+  it('defaults to the dashboard for an unknown hash', () => {
+    expect(parseRoute('#nowhere')).toBe('dashboard')
+    expect(parseRoute('#transactionsx')).toBe('dashboard')
+    expect(parseRoute('#settings')).toBe('dashboard')
+    expect(parseRoute('#settings/other')).toBe('dashboard')
   })
 })
 
@@ -27,7 +28,8 @@ describe('query in the hash', () => {
   it('chooses the page by the part before the ?', () => {
     expect(parseRoute('#transactions?open=12')).toBe('transactions')
     expect(parseRoute('#recurring?x=1')).toBe('recurring')
-    expect(parseRoute('#nowhere?open=12')).toBe('investments')
+    expect(parseRoute('#dashboard?x=1')).toBe('dashboard')
+    expect(parseRoute('#nowhere?open=12')).toBe('dashboard')
   })
 
   it('reads the id to open', () => {
@@ -36,5 +38,18 @@ describe('query in the hash', () => {
     expect(openIdFromHash('#transactions?open=abc')).toBeNull()
     expect(openIdFromHash('#transactions?open=-1')).toBeNull()
     expect(openIdFromHash('#transactions?open=')).toBeNull()
+  })
+})
+
+describe('tabFromHash', () => {
+  it('reads the review tab', () => {
+    expect(tabFromHash('#transactions?tab=review')).toBe('review')
+    expect(tabFromHash('#transactions?open=12&tab=review')).toBe('review')
+  })
+
+  it('ignores a missing or unknown tab', () => {
+    expect(tabFromHash('#transactions')).toBeNull()
+    expect(tabFromHash('#transactions?tab=nowhere')).toBeNull()
+    expect(tabFromHash('#transactions?tab=')).toBeNull()
   })
 })

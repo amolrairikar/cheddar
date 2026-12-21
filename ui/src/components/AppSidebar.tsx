@@ -21,8 +21,8 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
 
-const NAV: { label: string; icon: LucideIcon; route?: Route }[] = [
-  { label: 'Dashboard', icon: LayoutDashboard },
+const NAV: { label: string; icon: LucideIcon; route: Route }[] = [
+  { label: 'Dashboard', icon: LayoutDashboard, route: 'dashboard' },
   { label: 'Transactions', icon: ArrowLeftRight, route: 'transactions' },
   { label: 'Investments', icon: TrendingUp, route: 'investments' },
   { label: 'Recurring', icon: Repeat, route: 'recurring' },
@@ -44,7 +44,7 @@ export function AppSidebar({ route }: { route: Route }) {
           <SidebarGroupContent>
             <SidebarMenu aria-label="Main">
               {NAV.map(({ label, icon: Icon, route: target }) => {
-                const current = target !== undefined && target === route
+                const current = target === route
                 return (
                 <SidebarMenuItem key={label}>
                   <SidebarMenuButton
@@ -53,9 +53,8 @@ export function AppSidebar({ route }: { route: Route }) {
                     tooltip={label}
                     render={
                       <a
-                        href={target ? `#${target}` : '#'}
+                        href={`#${target}`}
                         aria-current={current ? 'page' : undefined}
-                        onClick={target ? undefined : (e) => e.preventDefault()}
                       />
                     }
                   >
