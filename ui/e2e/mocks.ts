@@ -28,10 +28,6 @@ export async function mockRefreshError(page: Page, status: number, detail = 'err
   await page.route('**/refresh', (route) => route.fulfill({ status, json: { detail } }))
 }
 
-export async function mockRefreshUnreachable(page: Page) {
-  await page.route('**/refresh', (route) => route.abort())
-}
-
 /** A `/refresh` that stays pending until `release()`; `requests()` counts how many were sent. */
 export async function mockRefreshPending(page: Page, parsed = 0) {
   let count = 0
@@ -54,16 +50,6 @@ export async function failPatches(page: Page, nth?: number) {
   })
 }
 
-/** The JSON bodies of every `PATCH /transactions/:id` the page sends. */
-export async function recordPatches(page: Page): Promise<unknown[]> {
-  const bodies: unknown[] = []
-  await page.route('**/transactions/*', (route) => {
-    if (route.request().method() === 'PATCH') bodies.push(route.request().postDataJSON())
-    return route.fallback()
-  })
-  return bodies
-}
-
 /** Hold responses for requests matching `pattern` for `ms` milliseconds. */
 export async function delayRoute(page: Page, pattern: string, ms: number) {
   await page.route(pattern, async (route) => {
@@ -77,11 +63,6 @@ export async function failRouteUntilRecovered(page: Page, pattern: string) {
   let failing = true
   await page.route(pattern, (route) => (failing ? route.abort() : route.continue()))
   return { recover: () => void (failing = false) }
-}
-
-/** Make the API answer `status` to every request matching `pattern`. */
-export async function respondWith(page: Page, pattern: string, status: number) {
-  await page.route(pattern, (route) => route.fulfill({ status, body: '{}' }))
 }
 
 /** Count `GET /transactions` requests from now on. */

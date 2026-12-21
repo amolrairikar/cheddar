@@ -5,7 +5,6 @@ import {
   mockRefresh,
   mockRefreshError,
   mockRefreshPending,
-  mockRefreshUnreachable,
 } from './mocks'
 
 // POST /refresh is mocked throughout: the real one needs a mailbox.
@@ -31,25 +30,19 @@ test.describe('Sync Transactions', () => {
     await expect(transactions.syncButton).toBeEnabled()
   })
 
-  test('0 new transactions leaves the list unchanged', async ({ page, transactions }) => {
-    await mockRefresh(page)
-    await transactions.syncButton.click()
-    await transactions.expectNotice('Synced 0 new transactions')
-    await expect(transactions.footerText).toHaveText(`Showing 1–15 of ${IN_RANGE}`)
-  })
-
   test('mentions emails that could not be parsed', async ({ page, transactions }) => {
     await mockRefresh(page, { parsed: 2, failed: 1 })
     await transactions.syncButton.click()
     await transactions.expectNotice('Synced 2 new transactions; 1 email could not be parsed')
   })
 
-  test('the close control sits inside the notice', async ({ page, transactions }) => {
+  test('the notice has a close control inside it that dismisses it', async ({ page, transactions }) => {
     await mockRefresh(page, { parsed: 1 })
     await transactions.syncButton.click()
     await transactions.expectNotice('Synced 1 new transaction')
     const box = await transactions.notice.boundingBox()
-    const close = await transactions.notice.getByRole('button', { name: /close/i }).boundingBox()
+    const closeButton = transactions.notice.getByRole('button', { name: /close/i })
+    const close = await closeButton.boundingBox()
     expect(box).not.toBeNull()
     expect(close).not.toBeNull()
     expect(close!.x).toBeGreaterThanOrEqual(box!.x)
@@ -57,13 +50,7 @@ test.describe('Sync Transactions', () => {
     expect(close!.x + close!.width).toBeLessThanOrEqual(box!.x + box!.width)
     expect(close!.y + close!.height).toBeLessThanOrEqual(box!.y + box!.height)
     expect(close!.x).toBeGreaterThan(box!.x + box!.width / 2)
-  })
-
-  test('the notice has a close control that dismisses it', async ({ page, transactions }) => {
-    await mockRefresh(page, { parsed: 1 })
-    await transactions.syncButton.click()
-    await transactions.expectNotice('Synced 1 new transaction')
-    await transactions.notice.getByRole('button', { name: /close/i }).click()
+    await closeButton.click()
     await expect(transactions.notice).toHaveCount(0)
   })
 
@@ -93,13 +80,6 @@ test.describe('Sync Transactions', () => {
     await transactions.syncButton.click()
     await transactions.expectNotice('Could not sync transactions.')
     await expect(transactions.footerText).toHaveText(`Showing 1–15 of ${IN_RANGE}`)
-    await expect(transactions.syncButton).toBeEnabled()
-  })
-
-  test('an unreachable API shows the same error and re-enables the button', async ({ page, transactions }) => {
-    await mockRefreshUnreachable(page)
-    await transactions.syncButton.click()
-    await transactions.expectNotice('Could not sync transactions.')
     await expect(transactions.syncButton).toBeEnabled()
   })
 

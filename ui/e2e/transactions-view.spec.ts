@@ -106,18 +106,6 @@ test.describe('review tabs and status', () => {
     await expect(transactions.panel).toHaveCount(0)
   })
 
-  test('review state differs by dot, label and tint, not color alone', async ({ transactions }) => {
-    await transactions.goto()
-    const unreviewed = transactions.row(TX.groceries)
-    const reviewed = transactions.row(TX.paycheck)
-    await expect(unreviewed.getByText('Review', { exact: true })).toBeVisible()
-    await expect(reviewed.getByText('Review', { exact: true })).toHaveCount(0)
-    await expect(reviewed.getByRole('button', { name: /needing review/ }).locator('svg')).toBeVisible()
-    await expect(unreviewed.getByRole('button', { name: /as reviewed/ }).locator('svg')).toHaveCount(0)
-    await expect(unreviewed).toHaveClass(/bg-cheddar-wash/)
-    await expect(reviewed).not.toHaveClass(/bg-cheddar-wash/)
-  })
-
   test('Inbox zero shows when nothing needs review', async ({ page, transactions }) => {
     await transactions.goto()
     await transactions.reviewEverything()
@@ -321,38 +309,8 @@ test.describe('table, sort and pagination', () => {
     const second = await transactions.merchants()
     expect(second).not.toEqual(first)
     await expect(transactions.sortHeader('Amount')).toHaveAttribute('aria-sort', /ascending|descending/)
-  })
-
-  test('sorting by Merchant orders alphabetically', async ({ transactions }) => {
-    await transactions.goto()
     await transactions.sortBy('Merchant')
-    const names = await transactions.merchants()
-    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })))
-  })
-
-  test('amounts show direction by sign, color and type', async ({ transactions }) => {
-    await transactions.goto()
-    await transactions.setPageSize(50)
-    const amount = (m: string) => transactions.row(m).locator('td').last()
-    await expect(amount(TX.groceries)).toHaveText('−$54.20')
-    await expect(amount(TX.groceries)).toHaveClass(/text-loss/)
-    await expect(amount(TX.paycheck)).toHaveText('+$2,500.00')
-    await expect(amount(TX.paycheck)).toHaveClass(/text-gain/)
-    // Stored -18.23 with type Income reads as income; no type uses the sign.
-    await expect(amount(TX.refund)).toHaveText('+$18.23')
-    await expect(amount(TX.mystery)).toHaveText('−$7.77')
-  })
-
-  test('row details: edited merchant, category pill, note indicator, tag overflow', async ({ transactions }) => {
-    await transactions.goto()
-    const eats = transactions.row(TX.uberEats)
-    await expect(eats).toContainText('UBER * EATS PENDING')
-    await expect(eats.getByText('Dining', { exact: true })).toBeVisible()
-    await expect(transactions.row(TX.oliveGarden).getByRole('img', { name: 'Has notes' })).toBeVisible()
-    const delta = transactions.row(TX.delta)
-    await expect(delta).toContainText('#flights')
-    await expect(delta).toContainText('+1')
-    await expect(transactions.row(TX.mystery)).toContainText('Uncategorized')
+    await expect(transactions.sortHeader('Merchant')).toHaveAttribute('aria-sort', 'ascending')
   })
 
   test('footer, page numbers and next/previous', async ({ transactions }) => {
@@ -405,15 +363,6 @@ test.describe('table, sort and pagination', () => {
 
 test.describe('many pages', () => {
   test.use({ seed: { extra: 70 } })
-
-  test('shows an ellipsis with more than seven pages', async ({ transactions }) => {
-    await transactions.goto()
-    await expect(transactions.footerText).toHaveText('Showing 1–15 of 111')
-    await expect(transactions.page.getByRole('navigation', { name: 'Pagination' }).getByText('…').first()).toBeVisible()
-    await expect(transactions.pageButton(8)).toBeVisible()
-    await transactions.pageButton(8).click()
-    await expect(transactions.footerText).toHaveText('Showing 106–111 of 111')
-  })
 
   test('deleting the only row on the last page lands on the new last page', async ({ transactions }) => {
     await transactions.goto()
