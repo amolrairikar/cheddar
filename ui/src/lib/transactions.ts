@@ -1,4 +1,5 @@
 import { formatCents } from './format'
+import { ruleOf, type Recurrence, type RecurrenceRule } from './recurring'
 
 export interface Transaction {
   id: number
@@ -21,6 +22,10 @@ export interface Transaction {
   deleted_at: string | null
   /** Shared by the transactions of one split; null unless two or more of them are active. */
   split_group_id: string | null
+  /** The rule this transaction holds, or null. */
+  recurrence: Recurrence | null
+  /** The id of the transaction holding the rule this one is part of (its own id when it holds one), or null. */
+  recurring_transaction_id: number | null
 }
 
 export type CategoryGroup = 'Income' | 'Expenses'
@@ -45,6 +50,10 @@ export interface TransactionPatch {
   tags?: string[]
   notes?: string | null
   reviewed?: boolean
+  /** A rule sets or replaces the rule, null removes it. */
+  recurrence?: RecurrenceRule | null
+  /** Only null is accepted: it unlinks the transaction from its recurring transaction. */
+  recurring_transaction_id?: null
 }
 
 export interface NewTransaction {
@@ -69,7 +78,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(
+export async function request<T>(
   what: string,
   path: string,
   init?: RequestInit & { json?: unknown },
@@ -90,6 +99,16 @@ export async function fetchTransactions(signal?: AbortSignal): Promise<Transacti
   const body = await request<{ transactions: Transaction[] }>('transactions', '/transactions', {
     signal,
   })
+  return body.transactions
+}
+
+/** The active transactions whose merchant matches (the API's merchant filter). */
+export async function fetchTransactionsForMerchant(merchant: string, signal?: AbortSignal): Promise<Transaction[]> {
+  const body = await request<{ transactions: Transaction[] }>(
+    'transactions',
+    `/transactions?merchant=${encodeURIComponent(merchant)}`,
+    { signal },
+  )
   return body.transactions
 }
 
@@ -573,7 +592,18 @@ export function inversePatch(before: Transaction, patch: TransactionPatch): Tran
   if ('tags' in patch) inverse.tags = before.tags
   if ('notes' in patch) inverse.notes = before.notes
   if ('reviewed' in patch) inverse.reviewed = before.reviewed
+  if ('recurrence' in patch) inverse.recurrence = before.recurrence ? ruleOf(before.recurrence) : null
   return inverse
+}
+
+/**
+ * Whether saving `patch` may change which other transactions are linked: a rule or unlink was sent,
+ * or a field the rules match on changed for a transaction that is, or could be, recurring.
+ */
+export function changesRecurrence(patch: TransactionPatch, before: Transaction): boolean {
+  if ('recurrence' in patch || 'recurring_transaction_id' in patch) return true
+  const matchField = 'merchant' in patch || 'amount' in patch || 'transaction_type' in patch
+  return matchField && (before.recurrence !== null || before.recurring_transaction_id !== null)
 }
 
 // ---------------------------------------------------------------- splitting

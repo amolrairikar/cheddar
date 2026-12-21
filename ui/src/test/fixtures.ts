@@ -21,6 +21,8 @@ export const tx = (over: Partial<Transaction> = {}): Transaction => ({
   manual: false,
   deleted_at: null,
   split_group_id: null,
+  recurrence: null,
+  recurring_transaction_id: null,
   ...over,
 })
 

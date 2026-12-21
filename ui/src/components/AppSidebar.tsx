@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   LayoutDashboard,
+  Repeat,
   Settings,
   Tag,
   TrendingUp,
@@ -24,6 +25,7 @@ const NAV: { label: string; icon: LucideIcon; route?: Route }[] = [
   { label: 'Dashboard', icon: LayoutDashboard },
   { label: 'Transactions', icon: ArrowLeftRight, route: 'transactions' },
   { label: 'Investments', icon: TrendingUp, route: 'investments' },
+  { label: 'Recurring', icon: Repeat, route: 'recurring' },
 ]
 
 export function AppSidebar({ route }: { route: Route }) {

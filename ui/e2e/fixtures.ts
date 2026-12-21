@@ -20,14 +20,17 @@ export interface SeedOptions {
   extra?: number
   positions?: boolean
   transactions?: boolean
+  /** Add Netflix history without a rule, and three recurring transactions. */
+  recurring?: boolean
 }
 
 /** Replace the throwaway database with freshly seeded data. */
-export function resetDb({ extra = 0, positions = true, transactions = true }: SeedOptions = {}) {
+export function resetDb({ extra = 0, positions = true, transactions = true, recurring = false }: SeedOptions = {}) {
   const args = ['run', '--project', ROOT, 'python', SEED, DB_FILE]
   if (extra) args.push('--extra', String(extra))
   if (!positions) args.push('--no-positions')
   if (!transactions) args.push('--no-transactions')
+  if (recurring) args.push('--recurring')
   execFileSync('uv', args, { stdio: 'pipe' })
 }
 

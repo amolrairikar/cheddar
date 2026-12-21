@@ -88,4 +88,19 @@ describe('row details', () => {
     const row = renderRows([tx({ merchant: 'Part', split_group_id: 'g1' })])
     expect(within(row('Part')).getByRole('img', { name: 'Split transaction' })).toBeInTheDocument()
   })
+
+  it('marks a recurring transaction, and not others', () => {
+    const row = renderRows([
+      tx({ merchant: 'Netflix', recurring_transaction_id: 4 }),
+      tx({ merchant: 'Cafe' }),
+    ])
+    expect(within(row('Netflix')).getByRole('img', { name: 'Recurring transaction' })).toBeInTheDocument()
+    expect(within(row('Cafe')).queryByRole('img', { name: 'Recurring transaction' })).not.toBeInTheDocument()
+  })
+
+  it('shows both icons for a split recurring transaction', () => {
+    const row = renderRows([tx({ merchant: 'Both', split_group_id: 'g1', recurring_transaction_id: 4 })])
+    expect(within(row('Both')).getByRole('img', { name: 'Split transaction' })).toBeInTheDocument()
+    expect(within(row('Both')).getByRole('img', { name: 'Recurring transaction' })).toBeInTheDocument()
+  })
 })

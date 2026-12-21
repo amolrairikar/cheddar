@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import sqlite3
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -10,6 +11,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import cast
 
+import recurrence
 from email_parser.parsing.models import PositionSummary, Transaction
 
 DB_PATH = "./cheddar.db"
@@ -88,6 +90,37 @@ CREATE TABLE IF NOT EXISTS category_migrations (
 CREATE TABLE IF NOT EXISTS category_defaults_seeded (
     name TEXT PRIMARY KEY COLLATE NOCASE
 );
+
+-- The rule that makes a transaction recurring. merchant and direction are the criteria that
+-- other transactions are matched against, as they were when the rule was set.
+CREATE TABLE IF NOT EXISTS transaction_recurrence (
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    frequency TEXT NOT NULL CHECK (frequency IN (
+        'weekly', 'biweekly', 'monthly', 'quarterly', 'semiannual', 'yearly', 'custom')),
+    interval_every INTEGER CHECK (interval_every BETWEEN 1 AND 99),
+    interval_unit TEXT CHECK (interval_unit IN ('days', 'weeks', 'months', 'years')),
+    nth INTEGER CHECK (nth IN (1, 2, 3, 4, -1)),
+    weekday INTEGER CHECK (weekday BETWEEN 0 AND 6),
+    end_type TEXT NOT NULL CHECK (end_type IN ('never', 'on_date', 'after_count')),
+    end_date TEXT,
+    end_count INTEGER CHECK (end_count BETWEEN 2 AND 999),
+    amount TEXT,
+    anchor_date TEXT NOT NULL,
+    merchant TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('Income', 'Expense'))
+);
+
+-- Which recurring transaction a transaction belongs to. excluded = 1 records that the user
+-- unlinked it from that recurring transaction.
+CREATE TABLE IF NOT EXISTS transaction_recurrence_members (
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    recurrence_id INTEGER NOT NULL
+        REFERENCES transaction_recurrence(transaction_id) ON DELETE CASCADE,
+    excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1)),
+    PRIMARY KEY (transaction_id, recurrence_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_recurring_membership
+    ON transaction_recurrence_members (transaction_id) WHERE excluded = 0;
 """
 
 # (name, color, group)
@@ -116,6 +149,14 @@ class DuplicateCategoryError(ValueError):
 class SplitAmountError(ValueError):
     """The amounts of a split's parts do not add up to the transaction's amount."""
 
+
+class RecurrenceUnlinkError(ValueError):
+    """The transaction is not a member of a recurring transaction, or is the one holding the rule."""
+
+
+# Edits that are not columns: ``recurrence`` and ``recurring_transaction_id`` (only ever null,
+# to unlink) are applied after the columns.
+_OTHER_EDITS = frozenset({"tags", "reviewed", "recurrence", "recurring_transaction_id"})
 
 # Transaction columns a client may edit directly. merchant, amount and transaction_date
 # override the originals. ``tags`` and ``reviewed`` are also editable but are not columns.
@@ -281,12 +322,14 @@ def save_transaction(conn: sqlite3.Connection, t: Transaction, source_email_id: 
     """Store a transaction; one already stored for the same email is left unchanged."""
     if not source_email_id:
         raise ValueError("a parsed transaction needs a source email id")
-    conn.execute(
+    cursor = conn.execute(
         "INSERT INTO transactions (source_email_id, original_merchant, original_amount,"
         " original_account_name, transaction_timestamp) VALUES (?, ?, ?, ?, ?)"
         " ON CONFLICT (source_email_id) DO NOTHING",
         (source_email_id, t.merchant, str(t.amount), t.account, t.timestamp),
     )
+    if cursor.rowcount and cursor.lastrowid is not None:
+        _relink(conn, [cursor.lastrowid])
 
 
 def save_position_summary(conn: sqlite3.Connection, s: PositionSummary) -> None:
@@ -395,13 +438,19 @@ def update_transaction(
     is stored with the category list's spelling; ``UnknownCategoryError`` is raised, before
     anything is changed, when it is not in the list.
     """
-    if unknown := changes.keys() - EDITABLE_COLUMNS - {"tags", "reviewed"}:
+    if unknown := changes.keys() - EDITABLE_COLUMNS - _OTHER_EDITS:
         raise ValueError(f"columns cannot be edited: {', '.join(sorted(unknown))}")
-    columns = {name: value for name, value in changes.items() if name not in ("tags", "reviewed")}
+    columns = {name: value for name, value in changes.items() if name not in _OTHER_EDITS}
     if columns.get("category") is not None:
         columns["category"] = resolve_category(conn, cast("str", columns["category"]))
     if "reviewed" in changes:
         columns["reviewed_at"] = datetime.now(UTC).isoformat() if changes["reviewed"] else None
+    if "recurring_transaction_id" in changes:
+        active = conn.execute(
+            "SELECT 1 FROM transactions WHERE id = ? AND deleted_at IS NULL", (transaction_id,))
+        if active.fetchone() is None:
+            return None
+        _require_unlinkable(conn, transaction_id)
     # With no column changes, a no-op assignment still tells whether the row is active.
     assignments = ", ".join(f"{name} = ?" for name in columns) or "id = id"
     cursor = conn.execute(
@@ -410,8 +459,17 @@ def update_transaction(
     )
     if not cursor.rowcount:
         return None
+    if columns.keys() & {"merchant", "amount", "transaction_type"}:
+        _relink(conn, [transaction_id])
     if "tags" in changes:
         _replace_tags(conn, transaction_id, cast("Iterable[str]", changes["tags"]))
+    if "recurrence" in changes:
+        if changes["recurrence"] is None:
+            clear_recurrence(conn, transaction_id)
+        else:
+            set_recurrence(conn, transaction_id, cast("Mapping[str, object]", changes["recurrence"]))
+    if "recurring_transaction_id" in changes:
+        unlink_recurring(conn, transaction_id)
     [item] = _select_transactions(conn, ["id = ?"], [transaction_id])
     return item
 
@@ -452,6 +510,7 @@ def create_transaction(
     transaction_id = cursor.lastrowid
     assert transaction_id is not None
     _replace_tags(conn, transaction_id, tags)
+    _relink(conn, [transaction_id])
     [item] = _select_transactions(conn, ["id = ?"], [transaction_id])
     return item
 
@@ -500,6 +559,7 @@ def split_transaction(
         assert new_id is not None
         _replace_tags(conn, new_id, cast("Iterable[str]", part.get("tags", ())))
         ids.append(new_id)
+    _relink(conn, ids[1:])
     return _select_transactions(conn, [f"id IN ({', '.join('?' * len(ids))})"], ids)
 
 
@@ -516,6 +576,8 @@ def restore_transactions(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
         )
         if cursor.rowcount:
             restored.append(transaction_id)
+    if restored:
+        _relink(conn)
     return restored
 
 
@@ -658,8 +720,238 @@ def _select_transactions(
             "original_account_name", "friendly_account_name", "transaction_timestamp",
             "transaction_date", "category", "transaction_type", "notes", "reviewed", "manual",
             "deleted_at", "split_group_id")
+    rules = _rule_items(conn)
+    membership = {
+        transaction_id: holder_id for transaction_id, holder_id in conn.execute(
+            "SELECT m.transaction_id, m.recurrence_id FROM transaction_recurrence_members AS m"
+            " JOIN transactions AS h ON h.id = m.recurrence_id"
+            " WHERE m.excluded = 0 AND h.deleted_at IS NULL")
+    }
     items = [dict(zip(keys, row), tags=tags.get(row[0], [])) for row in rows]
     for item in items:
         item["reviewed"] = bool(item["reviewed"])
         item["manual"] = bool(item["manual"])
+        item["recurrence"] = rules.get(item["id"])
+        item["recurring_transaction_id"] = membership.get(item["id"])
     return items
+
+
+# ---- recurring transactions ----
+
+_IS_MEMBER = (
+    "id IN (SELECT transaction_id FROM transaction_recurrence_members WHERE excluded = 0)")
+
+_RULE_COLUMNS = (
+    "frequency", "interval_every", "interval_unit", "nth", "weekday", "end_type", "end_date",
+    "end_count", "amount")
+
+
+def _rule_item(row: Sequence[object]) -> dict:
+    """A stored rule row (transaction_id, the rule columns, anchor_date) as the API shows it."""
+    _, frequency, every, unit, nth, weekday, end_type, end_date, end_count, amount, anchor = row
+    end: dict[str, object] = {"type": end_type}
+    if end_type == "on_date":
+        end["date"] = end_date
+    elif end_type == "after_count":
+        end["count"] = end_count
+    return {
+        "frequency": frequency,
+        "interval": {"every": every, "unit": unit} if every is not None else None,
+        "nth_weekday": (
+            {"nth": nth, "weekday": recurrence.WEEKDAYS[cast("int", weekday)]}
+            if nth is not None else None),
+        "end": end,
+        "amount": amount,
+        "anchor_date": anchor,
+    }
+
+
+def _rule_items(conn: sqlite3.Connection) -> dict[int, dict]:
+    """Every stored rule as the API shows it, by the id of the transaction holding it."""
+    rows = conn.execute(
+        f"SELECT transaction_id, {', '.join(_RULE_COLUMNS)}, anchor_date"
+        " FROM transaction_recurrence")
+    return {row[0]: _rule_item(row) for row in rows}
+
+
+def set_recurrence(
+    conn: sqlite3.Connection, transaction_id: int, rule: Mapping[str, object]
+) -> bool:
+    """Make an active transaction recurring under ``rule``, replacing any rule it has.
+
+    ``rule`` has the ``_RULE_COLUMNS`` keys. The rule starts on the transaction's date, and
+    matches transactions with its merchant and direction (and amount, if the rule has one),
+    as they are now. Every matching transaction becomes a member. Returns False when there is
+    no such active transaction.
+    """
+    row = conn.execute(
+        f"SELECT {_MERCHANT}, {_AMOUNT}, transaction_type, {_DATE} FROM transactions"
+        " WHERE id = ? AND deleted_at IS NULL", (transaction_id,)).fetchone()
+    if row is None:
+        return False
+    merchant, amount, transaction_type, day = row
+    values = {
+        **{column: rule.get(column) for column in _RULE_COLUMNS}, "anchor_date": day,
+        "merchant": merchant, "direction": recurrence.direction_of(transaction_type, amount),
+    }
+    names = ", ".join(values)
+    updates = ", ".join(f"{name} = excluded.{name}" for name in values)
+    conn.execute(
+        f"INSERT INTO transaction_recurrence (transaction_id, {names})"
+        f" VALUES (?, {', '.join('?' * len(values))})"
+        f" ON CONFLICT (transaction_id) DO UPDATE SET {updates}",
+        (transaction_id, *values.values()),
+    )
+    _relink(conn)
+    return True
+
+
+def clear_recurrence(conn: sqlite3.Connection, transaction_id: int) -> None:
+    """Remove a transaction's rule, and with it every membership and unlink of that rule."""
+    if conn.execute(
+        "DELETE FROM transaction_recurrence WHERE transaction_id = ?", (transaction_id,)
+    ).rowcount:
+        _relink(conn)
+
+
+def _require_unlinkable(conn: sqlite3.Connection, transaction_id: int) -> None:
+    row = conn.execute(
+        "SELECT m.recurrence_id FROM transaction_recurrence_members AS m"
+        " JOIN transactions AS h ON h.id = m.recurrence_id"
+        " WHERE m.transaction_id = ? AND m.excluded = 0 AND h.deleted_at IS NULL",
+        (transaction_id,)).fetchone()
+    if row is None:
+        raise RecurrenceUnlinkError("it is not part of a recurring transaction")
+    if row[0] == transaction_id:
+        raise RecurrenceUnlinkError("it holds the rule; clear the recurrence instead")
+
+
+def unlink_recurring(conn: sqlite3.Connection, transaction_id: int) -> None:
+    """Unlink a member from its recurring transaction for good.
+
+    It may still join a different recurring transaction that it matches.
+    ``RecurrenceUnlinkError`` is raised for a transaction that is not a member or holds the rule.
+    """
+    _require_unlinkable(conn, transaction_id)
+    conn.execute(
+        "UPDATE transaction_recurrence_members SET excluded = 1"
+        " WHERE transaction_id = ? AND excluded = 0", (transaction_id,))
+    _relink(conn, [transaction_id])
+
+
+def _relink(conn: sqlite3.Connection, transaction_ids: Sequence[int] | None = None) -> None:
+    """Bring recurring membership up to date for the given active transactions, or all.
+
+    A transaction belongs to the best rule it matches that it was not unlinked from: one with
+    an amount before one without, then the lowest holder id. A holder always belongs to its own
+    rule. Rules whose holder is deleted are ignored.
+    """
+    if transaction_ids is not None and not transaction_ids:
+        return
+    rules = sorted(
+        ((holder, merchant, direction, Decimal(amount) if amount is not None else None)
+         for holder, merchant, direction, amount in conn.execute(
+             "SELECT transaction_id, merchant, direction, amount FROM transaction_recurrence"
+             " WHERE transaction_id IN (SELECT id FROM transactions WHERE deleted_at IS NULL)")),
+        key=lambda rule: (rule[3] is None, rule[0]))
+    holders = {rule[0] for rule in rules}
+    excluded = set(conn.execute(
+        "SELECT transaction_id, recurrence_id FROM transaction_recurrence_members"
+        " WHERE excluded = 1"))
+    current = dict(conn.execute(
+        "SELECT transaction_id, recurrence_id FROM transaction_recurrence_members"
+        " WHERE excluded = 0"))
+    conditions, params = ["deleted_at IS NULL"], []
+    if transaction_ids is not None:
+        conditions.append(f"id IN ({', '.join('?' * len(transaction_ids))})")
+        params.extend(transaction_ids)
+    rows = conn.execute(
+        f"SELECT id, {_MERCHANT}, transaction_type, {_AMOUNT} FROM transactions"
+        f" WHERE {' AND '.join(conditions)}", params).fetchall()
+    for transaction_id, merchant, transaction_type, amount in rows:
+        direction = recurrence.direction_of(transaction_type, amount)
+        if transaction_id in holders:
+            target: int | None = transaction_id
+        else:
+            target = next((
+                holder for holder, rule_merchant, rule_direction, rule_amount in rules
+                if (transaction_id, holder) not in excluded and recurrence.is_member(
+                    rule_merchant=rule_merchant, rule_direction=rule_direction,
+                    rule_amount=rule_amount, merchant=merchant, direction=direction,
+                    amount=amount)), None)
+        if current.get(transaction_id) == target:
+            continue
+        conn.execute(
+            "DELETE FROM transaction_recurrence_members"
+            " WHERE transaction_id = ? AND excluded = 0", (transaction_id,))
+        if target is not None:
+            conn.execute(
+                "INSERT INTO transaction_recurrence_members (transaction_id, recurrence_id)"
+                " VALUES (?, ?)", (transaction_id, target))
+
+
+def list_recurring(conn: sqlite3.Connection, month: date, today: date) -> dict:
+    """The expected occurrences of every active recurring transaction in ``month``.
+
+    ``month`` is any day of the month. Each occurrence has its status for ``today`` and the
+    member transaction that satisfied it, if any, and the summary counts and totals them.
+    """
+    month_start = month.replace(day=1)
+    month_end = month.replace(day=calendar.monthrange(month.year, month.month)[1])
+    rules = conn.execute(
+        f"SELECT transaction_id, {', '.join(_RULE_COLUMNS)}, anchor_date FROM transaction_recurrence"
+        " WHERE transaction_id IN (SELECT id FROM transactions WHERE deleted_at IS NULL)"
+        " ORDER BY transaction_id").fetchall()
+    holders = {t["id"]: t for t in _select_transactions(
+        conn, ["deleted_at IS NULL", "id IN (SELECT transaction_id FROM transaction_recurrence)"],
+        [])}
+    members: dict[int, list[dict]] = {}
+    for t in _select_transactions(
+        conn, ["deleted_at IS NULL", _IS_MEMBER], []
+    ):
+        if t["recurring_transaction_id"] is not None:
+            members.setdefault(t["recurring_transaction_id"], []).append(t)
+    occurrences: list[dict] = []
+    totals = {"Expense": Decimal(0), "Income": Decimal(0)}
+    for row in rules:
+        holder_id, frequency, every, unit, nth, weekday, end_type, end_date, end_count = row[:9]
+        item = _rule_item(row)
+        schedule = recurrence.schedule_from_rule(
+            frequency=frequency, anchor=date.fromisoformat(row[10]), end_type=end_type,
+            end_date=date.fromisoformat(end_date) if end_date else None, end_count=end_count,
+            interval_every=every, interval_unit=unit, nth=nth, weekday=weekday)
+        found = {m["id"]: m for m in members.get(holder_id, [])}
+        people = [recurrence.Member(m["id"], date.fromisoformat(m["transaction_date"]))
+                  for m in found.values()]
+        first = recurrence.first_date(schedule, min((p.day for p in people), default=None))
+        expected = recurrence.expected_dates(schedule, first, first, month_end)
+        settled = recurrence.settle(expected, people)
+        holder = holders[holder_id]
+        direction = recurrence.direction_of(holder["transaction_type"], holder["amount"])
+        for day in expected:
+            if day < month_start:
+                continue
+            match = settled[day]
+            posted = match.day if match else None
+            totals[direction] += abs(Decimal(holder["amount"]))
+            occurrences.append({
+                "recurring_transaction_id": holder_id,
+                "merchant": holder["merchant"],
+                "amount": holder["amount"],
+                "transaction_type": direction,
+                "account": holder["friendly_account_name"] or holder["original_account_name"],
+                "category": holder["category"],
+                "expected_date": day.isoformat(),
+                "status": recurrence.status(day, posted, today),
+                "posted_date": posted.isoformat() if posted else None,
+                "matched_transaction_id": match.id if match else None,
+                "matched_amount": found[match.id]["amount"] if match else None,
+                "recurrence": item,
+            })
+    occurrences.sort(key=lambda o: (o["expected_date"], o["recurring_transaction_id"]))
+    counts = {k: sum(o["status"] == k for o in occurrences) for k in ("on_time", "late", "pending")}
+    return {
+        "occurrences": occurrences,
+        "summary": {**counts, "expected_out": format(totals["Expense"], "f"),
+                    "expected_in": format(totals["Income"], "f")},
+    }

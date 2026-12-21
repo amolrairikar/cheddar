@@ -90,6 +90,9 @@ def update_transaction(
     except db.UnknownCategoryError as exc:
         logger.warning("update of transaction %d rejected: unknown category", transaction_id)
         raise HTTPException(status_code=422, detail="unknown category") from exc
+    except db.RecurrenceUnlinkError as exc:
+        logger.warning("unlink of transaction %d rejected: %s", transaction_id, exc)
+        raise HTTPException(status_code=422, detail=f"cannot unlink: {exc}") from exc
     except (sqlite3.Error, OSError) as exc:
         logger.exception("could not update transaction %d in the database", transaction_id)
         raise HTTPException(

@@ -4,6 +4,9 @@ import { CategoryPicker } from '@/components/CategoryPicker'
 import { TagEditor } from '@/components/TagEditor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useDraft, validDate } from '@/components/panel-draft'
+import { Field } from '@/components/panel-fields'
+import { RecurrenceSection } from '@/components/RecurrenceSection'
 import { Textarea } from '@/components/ui/textarea'
 import { formatCents } from '@/lib/format'
 import {
@@ -33,29 +36,6 @@ import {
 } from '@/lib/transactions'
 import { cn } from '@/lib/utils'
 
-const validDate = (s: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
-  const [y, m, d] = s.split('-').map(Number)
-  const date = new Date(Date.UTC(y, m - 1, d))
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d
-}
-
-function Field({ label, htmlFor, error, children }: { label: string; htmlFor?: string; error?: string | null; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-xs font-medium text-muted-foreground">
-        {label}
-      </label>
-      {children}
-      {error && (
-        <p role="alert" className="text-xs text-loss">
-          {error}
-        </p>
-      )}
-    </div>
-  )
-}
-
 function TypeToggle({ value, onChange }: { value: Direction; onChange: (d: Direction) => void }) {
   return (
     <div role="group" aria-label="Type" className="grid grid-cols-2 rounded-lg border p-0.5">
@@ -75,19 +55,6 @@ function TypeToggle({ value, onChange }: { value: Direction; onChange: (d: Direc
       ))}
     </div>
   )
-}
-
-/** A text input with a local draft that follows the stored value and saves on blur or Enter. */
-function useDraft(stored: string) {
-  const [text, setText] = useState(stored)
-  const [error, setError] = useState<string | null>(null)
-  const [seen, setSeen] = useState(stored)
-  if (seen !== stored) {
-    setSeen(stored)
-    setText(stored)
-    setError(null)
-  }
-  return { text, setText, error, setError }
 }
 
 function PanelShell({
@@ -139,6 +106,8 @@ export function EditPanel({
   onToggleReview,
   onDelete,
   onSplit,
+  onUnlinkOther,
+  loadPast,
   categories,
   tagSuggestions,
   onNewCategory,
@@ -146,10 +115,13 @@ export function EditPanel({
 }: Shared & {
   transaction: Transaction
   pending: boolean
-  onPatch: (patch: TransactionPatch) => Promise<boolean>
+  onPatch: (patch: TransactionPatch, message?: string | null) => Promise<boolean>
   onToggleReview: () => void
   onDelete: () => void
   onSplit: (parts: SplitPartInput[]) => Promise<boolean>
+  /** Unlink another transaction from this one's recurring transaction. */
+  onUnlinkOther?: (id: number) => Promise<Transaction | null>
+  loadPast?: (merchant: string, signal?: AbortSignal) => Promise<Transaction[]>
 }) {
   const [splitting, setSplitting] = useState(false)
   const dir = direction(t)
@@ -291,6 +263,13 @@ export function EditPanel({
       <Field label="Tags">
         <TagEditor tags={t.tags} suggestions={tagSuggestions} onChange={(tags) => void onPatch({ tags })} />
       </Field>
+      <RecurrenceSection
+        transaction={t}
+        pending={pending}
+        onPatch={onPatch}
+        onUnlinkOther={onUnlinkOther ?? (async () => null)}
+        loadPast={loadPast}
+      />
       <Field label="Notes" htmlFor="tx-notes">
         <Textarea
           id="tx-notes"

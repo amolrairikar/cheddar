@@ -16,8 +16,10 @@ from pydantic import (
     Field,
     StrictBool,
     StringConstraints,
+    model_serializer,
     model_validator,
 )
+from recurrence import WEEKDAYS
 
 
 class HealthResponse(BaseModel):
@@ -111,6 +113,97 @@ class RefreshResponse(BaseModel):
         )
 
 
+def require_date_format(value: object) -> object:
+    """Accept only ``YYYY-MM-DD`` text; on its own, ``date`` also takes timestamps and numbers."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("date must be in YYYY-MM-DD format")
+    return value
+
+
+IsoDate = Annotated[date, BeforeValidator(require_date_format)]
+
+Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+class Interval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    every: Annotated[int, Field(strict=True, ge=1, le=99)]
+    unit: Literal["days", "weeks", "months", "years"]
+
+
+class NthWeekday(BaseModel):
+    """The nth (1 to 4) or last (-1) weekday of every month."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nth: Literal[1, 2, 3, 4, -1]
+    weekday: Weekday
+
+
+class RuleEnd(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["never", "on_date", "after_count"]
+    date: IsoDate | None = None
+    count: Annotated[int, Field(strict=True, ge=2, le=999)] | None = None
+
+    @model_validator(mode="after")
+    def _matches_type(self) -> RuleEnd:
+        wanted = {"never": (None, None), "on_date": ("date", None), "after_count": (None, "count")}
+        needs_date, needs_count = wanted[self.type]
+        if (self.date is not None) != (needs_date is not None) or (
+                self.count is not None) != (needs_count is not None):
+            raise ValueError(f"end of type {self.type} has the wrong fields")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_empty(self, handler):
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
+class RecurrenceRule(BaseModel):
+    """How often a transaction repeats, and which transactions count as the same one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    frequency: Literal[
+        "weekly", "biweekly", "monthly", "quarterly", "semiannual", "yearly", "custom"]
+    interval: Interval | None = None
+    nth_weekday: NthWeekday | None = None
+    end: RuleEnd
+    amount: Annotated[Decimal, Field(gt=0, max_digits=20)] | None = None
+
+    @model_validator(mode="after")
+    def _pattern_only_when_custom(self) -> RecurrenceRule:
+        patterns = (self.interval is not None) + (self.nth_weekday is not None)
+        if patterns != (1 if self.frequency == "custom" else 0):
+            raise ValueError(
+                "a custom rule needs exactly one of interval or nth_weekday; other rules need neither")
+        return self
+
+    def to_db(self) -> dict[str, object]:
+        """The rule as the database layer takes it."""
+        return {
+            "frequency": self.frequency,
+            "interval_every": self.interval.every if self.interval else None,
+            "interval_unit": self.interval.unit if self.interval else None,
+            "nth": self.nth_weekday.nth if self.nth_weekday else None,
+            "weekday": WEEKDAYS.index(self.nth_weekday.weekday) if self.nth_weekday else None,
+            "end_type": self.end.type,
+            "end_date": self.end.date.isoformat() if self.end.date else None,
+            "end_count": self.end.count,
+            "amount": format(self.amount, "f") if self.amount is not None else None,
+        }
+
+
+class RecurrenceItem(RecurrenceRule):
+    """A stored rule, with the date it started on."""
+
+    amount: str | None = None  # ty: ignore[incompatible-attribute-override]
+    anchor_date: str
+
+
 class TransactionItem(BaseModel):
     id: int
     original_merchant: str
@@ -129,6 +222,8 @@ class TransactionItem(BaseModel):
     manual: bool
     deleted_at: str | None
     split_group_id: str | None
+    recurrence: RecurrenceItem | None = None
+    recurring_transaction_id: int | None = None
 
 
 class TransactionListResponse(BaseModel):
@@ -139,14 +234,6 @@ NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
 
-def require_date_format(value: object) -> object:
-    """Accept only ``YYYY-MM-DD`` text; on its own, ``date`` also takes timestamps and numbers."""
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        raise ValueError("date must be in YYYY-MM-DD format")
-    return value
-
-
-IsoDate = Annotated[date, BeforeValidator(require_date_format)]
 # The constraint changes no valid value, but makes Pydantic reject text that is not
 # valid Unicode, which could not be stored.
 Merchant = Annotated[str, StringConstraints(min_length=0)]
@@ -169,6 +256,10 @@ class TransactionUpdate(BaseModel):
     transaction_date: IsoDate | None = None
     # Not nullable: the default is never used, because only fields the client sent are applied.
     reviewed: StrictBool = Field(default_factory=bool)
+    # A rule sets or replaces the transaction's rule, and null removes it.
+    recurrence: RecurrenceRule | None = None
+    # Only null is accepted: it unlinks the transaction from its recurring transaction.
+    recurring_transaction_id: None = None
 
     def changes(self) -> dict[str, object]:
         """Only the fields the client sent, with the amount in plain notation."""
@@ -179,6 +270,8 @@ class TransactionUpdate(BaseModel):
             changes["transaction_date"] = changes["transaction_date"].isoformat()
         if "notes" in changes and not changes["notes"]:
             changes["notes"] = None
+        if self.recurrence is not None:
+            changes["recurrence"] = self.recurrence.to_db()
         return changes
 
 
@@ -306,3 +399,34 @@ class CategoryUpdate(BaseModel):
     def changes(self) -> dict[str, str | None]:
         """Only the fields the client sent; a ``None`` color means remove the color."""
         return {key: getattr(self, key) for key in self.model_fields_set}
+
+
+class RecurringOccurrence(BaseModel):
+    recurring_transaction_id: int
+    merchant: str
+    amount: str
+    transaction_type: Literal["Income", "Expense"]
+    account: str
+    category: str | None
+    expected_date: str
+    status: Literal["on_time", "late", "pending"]
+    posted_date: str | None
+    matched_transaction_id: int | None
+    matched_amount: str | None
+    recurrence: RecurrenceItem
+
+
+class RecurringSummary(BaseModel):
+    on_time: int
+    late: int
+    pending: int
+    expected_out: str
+    expected_in: str
+
+
+class RecurringResponse(BaseModel):
+    month: str
+    today: str
+    grace_days: int
+    occurrences: list[RecurringOccurrence]
+    summary: RecurringSummary

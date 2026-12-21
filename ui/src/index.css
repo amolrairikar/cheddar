@@ -49,6 +49,16 @@
   --cheddar-wash: #fff9e6;
   --gain: #2f6b2f;
   --loss: #9a2a1a;
+  /* Recurring statuses: icon and text carry the meaning, color backs it up. */
+  --status-on-time: #1f5a1f;
+  --status-on-time-bg: #e4f1e1;
+  --status-on-time-line: #8fbf8a;
+  --status-late: #8c2415;
+  --status-late-bg: #fbe6e1;
+  --status-late-line: #e0a79d;
+  --status-pending: #6b4a00;
+  --status-pending-bg: #fff3c9;
+  --status-pending-line: #c77700;
 }
 
 @theme inline {
@@ -57,6 +67,15 @@
   --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
   --color-gain: var(--gain);
   --color-loss: var(--loss);
+  --color-status-on-time: var(--status-on-time);
+  --color-status-on-time-bg: var(--status-on-time-bg);
+  --color-status-on-time-line: var(--status-on-time-line);
+  --color-status-late: var(--status-late);
+  --color-status-late-bg: var(--status-late-bg);
+  --color-status-late-line: var(--status-late-line);
+  --color-status-pending: var(--status-pending);
+  --color-status-pending-bg: var(--status-pending-bg);
+  --color-status-pending-line: var(--status-pending-line);
   --color-cheddar: var(--cheddar);
   --color-cheddar-deep: var(--cheddar-deep);
   --color-cheddar-line: var(--cheddar-line);

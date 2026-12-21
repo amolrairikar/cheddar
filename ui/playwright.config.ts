@@ -27,6 +27,8 @@ export default defineConfig({
     {
       command: `uv run --project .. uvicorn main:app --app-dir ../api --port ${API_PORT}`,
       cwd: DB_DIR,
+      // The Recurring page's statuses depend on the API's date, so pin it to the seed's anchor day.
+      env: { CHEDDAR_TODAY: '2026-12-19' },
       url: `http://127.0.0.1:${API_PORT}/health`,
       reuseExistingServer: false,
       timeout: 60_000,
