@@ -30,3 +30,20 @@ describe('recurring status colors', () => {
     expect(new Set(fg).size).toBe(3)
   })
 })
+
+describe('dashboard chart colors', () => {
+  const card = '#ffffff'
+
+  it.each(['gain', 'status-pending-line', 'loss', 'chart-muted', 'chart-5'])('the %s line is visible on a card', (name) => {
+    expect(contrast(token(name), card)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('tooltip text is readable on the dark tooltip', () => {
+    expect(contrast('#ffffff', token('foreground'))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(token('border'), token('foreground'))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('the three pace colors differ', () => {
+    expect(new Set(['gain', 'status-pending-line', 'loss'].map(token)).size).toBe(3)
+  })
+})

@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test as base, type Page } from '@playwright/test'
 import { API_URL, IN_RANGE } from './data'
 import { CategoriesPage } from './pages/categories'
+import { DashboardPage } from './pages/dashboard'
 import { InvestmentsPage } from './pages/investments'
 import { Sidebar } from './pages/sidebar'
 import { TransactionsPage } from './pages/transactions'
@@ -38,6 +39,7 @@ export const test = base.extend<{
   seed: SeedOptions | undefined
   transactions: TransactionsPage
   categories: CategoriesPage
+  dashboard: DashboardPage
   investments: InvestmentsPage
   sidebar: Sidebar
 }>({
@@ -49,6 +51,7 @@ export const test = base.extend<{
   },
   transactions: async ({ page }, use) => use(new TransactionsPage(page)),
   categories: async ({ page }, use) => use(new CategoriesPage(page)),
+  dashboard: async ({ page }, use) => use(new DashboardPage(page)),
   investments: async ({ page }, use) => use(new InvestmentsPage(page)),
   sidebar: async ({ page }, use) => use(new Sidebar(page)),
 })

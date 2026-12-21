@@ -31,6 +31,8 @@
   --chart-3: #e8a317;
   --chart-4: #6f624a;
   --chart-5: #2b2113;
+  /* Previous-period lines and connectors on the Dashboard charts. */
+  --chart-muted: #9a8a66;
   --radius: 0.875rem;
   --sidebar: #ffffff;
   --sidebar-foreground: #2b2113;
@@ -90,6 +92,7 @@
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
   --color-chart-5: var(--chart-5);
+  --color-chart-muted: var(--chart-muted);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);

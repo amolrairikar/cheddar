@@ -21,7 +21,7 @@ export class InvestmentsPage {
   }
 
   async goto() {
-    await this.page.goto('/')
+    await this.page.goto('/#investments')
     await expect(this.growth).toBeVisible()
   }
 

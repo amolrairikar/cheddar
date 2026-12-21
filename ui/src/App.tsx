@@ -1,5 +1,6 @@
 import { AppSidebar } from '@/components/AppSidebar'
 import { CategoriesPage } from '@/components/CategoriesPage'
+import { DashboardPage } from '@/components/DashboardPage'
 import { InvestmentsPage } from '@/components/InvestmentsPage'
 import { RecurringPage } from '@/components/RecurringPage'
 import { TransactionsPage } from '@/components/TransactionsPage'
@@ -22,7 +23,7 @@ export default function App() {
           <div
             className={cn(
               'mx-auto flex w-full min-w-0 flex-col gap-8 px-6 pt-8 pb-16',
-              route === 'transactions' ? 'max-w-[1440px]' : 'max-w-[1040px]',
+              route === 'transactions' || route === 'dashboard' ? 'max-w-[1440px]' : 'max-w-[1040px]',
             )}
           >
             {route === 'transactions' ? (
@@ -31,8 +32,10 @@ export default function App() {
               <RecurringPage />
             ) : route === 'settings/categories' ? (
               <CategoriesPage />
-            ) : (
+            ) : route === 'investments' ? (
               <InvestmentsPage />
+            ) : (
+              <DashboardPage />
             )}
           </div>
         </SidebarInset>
