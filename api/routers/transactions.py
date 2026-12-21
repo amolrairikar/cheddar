@@ -15,6 +15,8 @@ from schemas import (
     DeleteRequest,
     DeleteResponse,
     RestoreResponse,
+    SplitRequest,
+    SplitResponse,
     TransactionCreate,
     TransactionItem,
     TransactionListResponse,
@@ -97,6 +99,30 @@ def update_transaction(
         raise HTTPException(status_code=404, detail="transaction not found")
     logger.info("updated transaction %d (fields: %s)", transaction_id, ", ".join(changes))
     return TransactionItem(**item)
+
+
+@router.post("/transactions/{transaction_id}/split")
+def split_transaction(transaction_id: TransactionId, request: SplitRequest) -> SplitResponse:
+    parts = [part.values() for part in request.parts]
+    try:
+        with closing(db.connect(db.DB_PATH)) as conn, conn:
+            items = db.split_transaction(conn, transaction_id, parts)
+    except db.SplitAmountError as exc:
+        logger.warning("split of transaction %d rejected: amounts do not add up", transaction_id)
+        raise HTTPException(
+            status_code=422, detail="the amounts must add up to the transaction's amount") from exc
+    except db.UnknownCategoryError as exc:
+        logger.warning("split of transaction %d rejected: unknown category", transaction_id)
+        raise HTTPException(status_code=422, detail="unknown category") from exc
+    except (sqlite3.Error, OSError) as exc:
+        logger.exception("could not split transaction %d in the database", transaction_id)
+        raise HTTPException(
+            status_code=500, detail="could not split the transaction in the database") from exc
+    if items is None:
+        logger.warning("split rejected: transaction %d not found", transaction_id)
+        raise HTTPException(status_code=404, detail="transaction not found")
+    logger.info("split transaction %d into %d transactions", transaction_id, len(items))
+    return SplitResponse(transactions=[TransactionItem(**item) for item in items])
 
 
 @router.delete("/transactions")

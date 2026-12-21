@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { Check, RotateCcw, Trash2, X } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { Check, Plus, RotateCcw, Split, Trash2, X } from 'lucide-react'
 import { CategoryPicker } from '@/components/CategoryPicker'
 import { TagEditor } from '@/components/TagEditor'
 import { Button } from '@/components/ui/button'
@@ -7,10 +7,14 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { formatCents } from '@/lib/format'
 import {
+  MAX_SPLIT_PARTS,
   RESTORE_ORIGINAL,
   accountName,
+  allocation,
   amountInputText,
+  amountToCents,
   categoriesFor,
+  centsToText,
   direction,
   formatSigned,
   isEdited,
@@ -21,6 +25,9 @@ import {
   type Direction,
   groupOf,
   type NewTransaction,
+  signedCents,
+  splitEvenly,
+  type SplitPartInput,
   type Transaction,
   type TransactionPatch,
 } from '@/lib/transactions'
@@ -87,11 +94,13 @@ function PanelShell({
   title,
   heading,
   onClose,
+  closeLabel = 'Close panel',
   children,
 }: {
   title: string
   heading: ReactNode
   onClose: () => void
+  closeLabel?: string
   children: ReactNode
 }) {
   return (
@@ -107,7 +116,7 @@ function PanelShell({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">{heading}</div>
-        <Button variant="ghost" size="icon-sm" aria-label="Close panel" onClick={onClose}>
+        <Button variant="ghost" size="icon-sm" aria-label={closeLabel} onClick={onClose}>
           <X aria-hidden />
         </Button>
       </div>
@@ -129,6 +138,7 @@ export function EditPanel({
   onPatch,
   onToggleReview,
   onDelete,
+  onSplit,
   categories,
   tagSuggestions,
   onNewCategory,
@@ -139,7 +149,9 @@ export function EditPanel({
   onPatch: (patch: TransactionPatch) => Promise<boolean>
   onToggleReview: () => void
   onDelete: () => void
+  onSplit: (parts: SplitPartInput[]) => Promise<boolean>
 }) {
+  const [splitting, setSplitting] = useState(false)
   const dir = direction(t)
   const merchant = useDraft(t.merchant)
   const amount = useDraft(amountInputText(t))
@@ -174,6 +186,23 @@ export function EditPanel({
   }
 
   const originalDir = Number(t.original_amount) < 0 ? '−' : '+'
+
+  if (splitting) {
+    return (
+      <SplitView
+        transaction={t}
+        categories={categories}
+        tagSuggestions={tagSuggestions}
+        onNewCategory={onNewCategory}
+        onClose={() => setSplitting(false)}
+        onSplit={async (parts) => {
+          const ok = await onSplit(parts)
+          if (ok) setSplitting(false)
+          return ok
+        }}
+      />
+    )
+  }
 
   return (
     <PanelShell
@@ -295,6 +324,10 @@ export function EditPanel({
           </Button>
         )}
       </div>
+      <Button variant="outline" onClick={() => setSplitting(true)}>
+        <Split aria-hidden />
+        Split transaction
+      </Button>
       <div className="flex items-center gap-2">
         <Button onClick={onToggleReview} disabled={pending} className="flex-1">
           {t.reviewed ? 'Reopen' : 'Mark reviewed'}
@@ -302,6 +335,260 @@ export function EditPanel({
         <Button variant="destructive" onClick={onDelete}>
           <Trash2 aria-hidden />
           Delete
+        </Button>
+      </div>
+    </PanelShell>
+  )
+}
+
+interface PartState {
+  key: number
+  merchant: string
+  amount: string
+  date: string
+  type: Direction
+  category: string | null
+  tags: string[]
+  notes: string
+}
+
+const partSign = (type: Direction) => (type === 'income' ? 1 : -1)
+const partCents = (p: PartState) => partSign(p.type) * (amountToCents(p.amount) ?? 0)
+
+function partErrors(p: PartState) {
+  const cents = amountToCents(p.amount)
+  return {
+    merchant: p.merchant.trim() ? null : 'Enter a merchant',
+    amount: cents !== null && cents > 0 ? null : 'Enter an amount greater than zero',
+    date: validDate(p.date) ? null : 'Enter a valid date',
+  }
+}
+
+/**
+ * Split one transaction into several. The first part updates the transaction; the others become
+ * new transactions. Nothing is saved until the parts add up to the transaction's amount.
+ */
+function SplitView({
+  transaction: t,
+  onSplit,
+  categories,
+  tagSuggestions,
+  onNewCategory,
+  onClose,
+}: Shared & {
+  transaction: Transaction
+  onSplit: (parts: SplitPartInput[]) => Promise<boolean>
+}) {
+  const dir = direction(t)
+  const total = signedCents(t)
+  const nextKey = useRef(2)
+  const [busy, setBusy] = useState(false)
+  const [parts, setParts] = useState<PartState[]>(() =>
+    splitEvenly(Math.abs(total), 2).map((cents, i) => ({
+      key: i,
+      merchant: t.merchant,
+      amount: centsToText(cents),
+      date: t.transaction_date,
+      type: dir,
+      category: t.category,
+      tags: i === 0 ? t.tags : [],
+      notes: i === 0 ? (t.notes ?? '') : '',
+    })),
+  )
+
+  const { remainder, state } = allocation(total, parts.map(partCents))
+  const assigned = parts.reduce((sum, p) => sum + partCents(p), 0)
+  const progress = total === 0 ? 0 : Math.min(100, Math.max(0, ((assigned * Math.sign(total)) / Math.abs(total)) * 100))
+  const errors = parts.map(partErrors)
+  const valid = state === 'balanced' && errors.every((e) => !e.merchant && !e.amount && !e.date)
+
+  const update = (key: number, patch: Partial<PartState>) =>
+    setParts((cur) => cur.map((p) => (p.key === key ? { ...p, ...patch } : p)))
+
+  const splitAmountEvenly = () => {
+    const shares = splitEvenly(Math.abs(total), parts.length)
+    setParts((cur) => cur.map((p, i) => ({ ...p, amount: centsToText(shares[i]) })))
+  }
+  const addPart = () =>
+    setParts((cur) => [
+      ...cur,
+      {
+        key: nextKey.current++,
+        merchant: t.merchant,
+        amount: state === 'left' ? centsToText(Math.abs(remainder)) : '',
+        date: t.transaction_date,
+        type: dir,
+        category: t.category,
+        tags: [],
+        notes: '',
+      },
+    ])
+  /** The amount this part would have if it took the unassigned remainder, or null if not > 0. */
+  const withRemainder = (p: PartState) => {
+    if (state !== 'left') return null
+    const cents = (partCents(p) + remainder) * partSign(p.type)
+    return cents > 0 ? centsToText(cents) : null
+  }
+
+  const submit = async () => {
+    if (!valid || busy) return
+    setBusy(true)
+    await onSplit(
+      parts.map((p) => ({
+        merchant: p.merchant.trim(),
+        amount: storedAmount(parseAmount(p.amount) ?? '0', p.type),
+        transaction_type: p.type === 'income' ? 'Income' : 'Expense',
+        transaction_date: p.date,
+        category: p.category,
+        tags: p.tags,
+        notes: p.notes.trim() || null,
+      })),
+    )
+    setBusy(false)
+  }
+
+  const statusText =
+    state === 'balanced'
+      ? 'Fully assigned'
+      : `${formatCents(Math.abs(remainder) / 100)} ${state === 'left' ? 'left' : 'over'}`
+
+  return (
+    <PanelShell
+      title="Split transaction"
+      onClose={onClose}
+      closeLabel="Cancel split"
+      heading={
+        <h2 className="text-lg font-semibold">Split transaction</h2>
+      }
+    >
+      <div className="flex flex-col gap-2 rounded-lg bg-muted p-3 text-sm">
+        <div className="flex items-center justify-between gap-2">
+          <span>
+            Assigned <b className="tabular-nums">{formatCents(Math.abs(assigned) / 100)}</b> of{' '}
+            <span className="tabular-nums">{formatCents(Math.abs(total) / 100)}</span>
+          </span>
+          <span
+            role="status"
+            className={cn(
+              'rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums',
+              state === 'balanced' && 'bg-gain/10 text-gain',
+              state === 'left' && 'bg-accent text-foreground',
+              state === 'over' && 'bg-loss/10 text-loss',
+            )}
+          >
+            {statusText}
+          </span>
+        </div>
+        <div role="progressbar" aria-label="Assigned" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)} className="h-2 overflow-hidden rounded-full bg-border">
+          <div
+            className={cn('h-full rounded-full', state === 'over' ? 'bg-loss' : state === 'balanced' ? 'bg-gain' : 'bg-primary')}
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={splitAmountEvenly}>
+            Split evenly
+          </Button>
+          <Button variant="outline" size="sm" disabled={parts.length >= MAX_SPLIT_PARTS} onClick={addPart}>
+            <Plus aria-hidden />
+            Add part
+          </Button>
+        </div>
+      </div>
+      {parts.map((p, i) => {
+        const id = `split-${p.key}`
+        const error = errors[i]
+        const fill = withRemainder(p)
+        return (
+          <section key={p.key} role="group" aria-label={`Part ${i + 1}`} className="flex flex-col gap-4 rounded-xl border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">
+                Part {i + 1}{' '}
+                <span className="font-normal text-muted-foreground">
+                  · {i === 0 ? 'updates this transaction' : 'new transaction'}
+                </span>
+              </h3>
+              {i > 0 && parts.length > 2 && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  aria-label={`Remove part ${i + 1}`}
+                  onClick={() => setParts((cur) => cur.filter((x) => x.key !== p.key))}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+            <Field label="Merchant" htmlFor={`${id}-merchant`} error={error.merchant}>
+              <Input
+                id={`${id}-merchant`}
+                value={p.merchant}
+                aria-invalid={error.merchant ? true : undefined}
+                onChange={(e) => update(p.key, { merchant: e.target.value })}
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Amount" htmlFor={`${id}-amount`} error={error.amount}>
+                <Input
+                  id={`${id}-amount`}
+                  inputMode="decimal"
+                  value={p.amount}
+                  aria-invalid={error.amount ? true : undefined}
+                  onChange={(e) => update(p.key, { amount: e.target.value })}
+                />
+              </Field>
+              <Field label="Date" htmlFor={`${id}-date`} error={error.date}>
+                <Input
+                  id={`${id}-date`}
+                  type="date"
+                  value={p.date}
+                  aria-invalid={error.date ? true : undefined}
+                  onChange={(e) => update(p.key, { date: e.target.value })}
+                />
+              </Field>
+            </div>
+            {fill && (
+              <Button
+                variant="link"
+                size="sm"
+                className="-mt-2 h-auto justify-start p-0 text-muted-foreground"
+                onClick={() => update(p.key, { amount: fill })}
+              >
+                Assign remaining {formatCents(Math.abs(remainder) / 100)} here
+              </Button>
+            )}
+            <Field label="Type">
+              <TypeToggle value={p.type} onChange={(type) => update(p.key, { type })} />
+            </Field>
+            <Field label="Category">
+              <CategoryPicker
+                categories={categoriesFor(categories, p.type, p.category)}
+                value={p.category}
+                onChange={(category) => update(p.key, { category })}
+                onNew={(name) => onNewCategory(name, groupOf(p.type))}
+              />
+            </Field>
+            <Field label="Tags">
+              <TagEditor tags={p.tags} suggestions={tagSuggestions} onChange={(tags) => update(p.key, { tags })} />
+            </Field>
+            <Field label="Notes" htmlFor={`${id}-notes`}>
+              <Textarea
+                id={`${id}-notes`}
+                rows={2}
+                value={p.notes}
+                maxLength={2000}
+                onChange={(e) => update(p.key, { notes: e.target.value })}
+              />
+            </Field>
+          </section>
+        )
+      })}
+      <div className="sticky bottom-0 -mx-4 flex items-center gap-2 border-t bg-background px-4 py-3">
+        <Button className="flex-1" disabled={!valid || busy} onClick={() => void submit()}>
+          Split into {parts.length} transactions
+        </Button>
+        <Button variant="outline" onClick={onClose}>
+          Cancel
         </Button>
       </div>
     </PanelShell>

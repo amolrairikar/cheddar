@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import cast
 
 from email_parser.parsing.models import PositionSummary, Transaction
@@ -29,13 +31,14 @@ _TRANSACTIONS_DEFINITION = """(
     friendly_account_name TEXT,
     reviewed_at TEXT,
     notes TEXT,
-    transaction_date TEXT
+    transaction_date TEXT,
+    split_group_id TEXT
 )"""
 
 _TRANSACTION_COLUMNS = (
     "id", "source_email_id", "original_merchant", "original_amount", "original_account_name",
     "transaction_timestamp", "category", "transaction_type", "deleted_at", "merchant", "amount",
-    "friendly_account_name", "reviewed_at", "notes", "transaction_date",
+    "friendly_account_name", "reviewed_at", "notes", "transaction_date", "split_group_id",
 )
 
 CATEGORY_GROUPS = ("Income", "Expenses")
@@ -110,6 +113,10 @@ class DuplicateCategoryError(ValueError):
     """A category with the same name, ignoring case, already exists."""
 
 
+class SplitAmountError(ValueError):
+    """The amounts of a split's parts do not add up to the transaction's amount."""
+
+
 # Transaction columns a client may edit directly. merchant, amount and transaction_date
 # override the originals. ``tags`` and ``reviewed`` are also editable but are not columns.
 EDITABLE_COLUMNS = frozenset(
@@ -120,6 +127,11 @@ EDITABLE_COLUMNS = frozenset(
 _MERCHANT = "COALESCE(merchant, original_merchant)"
 _AMOUNT = "COALESCE(amount, original_amount)"
 _DATE = "COALESCE(transaction_date, substr(transaction_timestamp, 1, 10))"
+# A split group only shows while at least two active transactions share it, so a transaction
+# whose other parts were deleted (for example by undoing a split) no longer counts as split.
+_SPLIT_GROUP = (
+    "CASE WHEN (SELECT COUNT(*) FROM transactions AS s WHERE s.deleted_at IS NULL"
+    " AND s.split_group_id = transactions.split_group_id) > 1 THEN split_group_id END")
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -152,7 +164,7 @@ def _upgrade(conn: sqlite3.Connection) -> None:
     if "account" in columns and "original_account_name" not in columns:
         conn.execute("ALTER TABLE transactions RENAME COLUMN account TO original_account_name")
     for column in ("deleted_at", "merchant", "amount", "friendly_account_name",
-                   "reviewed_at", "notes", "transaction_date"):
+                   "reviewed_at", "notes", "transaction_date", "split_group_id"):
         if column not in columns:
             conn.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
     _allow_missing_source_email(conn)
@@ -444,6 +456,53 @@ def create_transaction(
     return item
 
 
+def split_transaction(
+    conn: sqlite3.Connection, transaction_id: int, parts: Sequence[Mapping[str, object]]
+) -> list[dict] | None:
+    """Split an active transaction into ``parts`` and return them in order, or None if none.
+
+    Each part has ``merchant``, ``amount``, ``transaction_type``, ``transaction_date``, and
+    optionally ``category``, ``tags`` and ``notes``. The first part is applied to the existing
+    transaction, which keeps its source email and account; every other part is stored as a new
+    transaction on the same account that needs review. All parts share a new split group.
+    ``SplitAmountError`` is raised when the amounts do not add up to the transaction's amount,
+    and ``UnknownCategoryError`` when a category is not in the list. Both are raised before
+    anything is changed; the caller commits, so a later failure rolls everything back.
+    """
+    row = conn.execute(
+        f"SELECT {_AMOUNT}, original_account_name, friendly_account_name FROM transactions"
+        " WHERE id = ? AND deleted_at IS NULL", (transaction_id,)).fetchone()
+    if row is None:
+        return None
+    amount, account, friendly = row
+    if sum(Decimal(cast("str", p["amount"])) for p in parts) != Decimal(amount):
+        raise SplitAmountError(amount)
+    categories = [None if p.get("category") is None else resolve_category(
+        conn, cast("str", p["category"])) for p in parts]
+    group = str(uuid.uuid4())
+    first, *rest = parts
+    update_transaction(conn, transaction_id, {
+        "merchant": first["merchant"], "amount": first["amount"],
+        "transaction_type": first["transaction_type"],
+        "transaction_date": first["transaction_date"], "category": categories[0],
+        "notes": first.get("notes"), "tags": first.get("tags", ())})
+    conn.execute("UPDATE transactions SET split_group_id = ? WHERE id = ?", (group, transaction_id))
+    ids = [transaction_id]
+    for part, category in zip(rest, categories[1:], strict=True):
+        cursor = conn.execute(
+            "INSERT INTO transactions (original_merchant, original_amount, original_account_name,"
+            " friendly_account_name, transaction_timestamp, category, transaction_type, notes,"
+            " split_group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (part["merchant"], part["amount"], account, friendly,
+             f"{part['transaction_date']}T00:00:00+00:00", category, part["transaction_type"],
+             part.get("notes"), group))
+        new_id = cursor.lastrowid
+        assert new_id is not None
+        _replace_tags(conn, new_id, cast("Iterable[str]", part.get("tags", ())))
+        ids.append(new_id)
+    return _select_transactions(conn, [f"id IN ({', '.join('?' * len(ids))})"], ids)
+
+
 def restore_transactions(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
     """Make deleted transactions active again; return the ids actually restored.
 
@@ -586,7 +645,7 @@ def _select_transactions(
         f"SELECT id, original_merchant, original_amount, {_MERCHANT}, {_AMOUNT},"
         " original_account_name, friendly_account_name, transaction_timestamp,"
         f" {_DATE}, category, transaction_type, notes, reviewed_at IS NOT NULL,"
-        " source_email_id IS NULL, deleted_at FROM transactions"
+        f" source_email_id IS NULL, deleted_at, {_SPLIT_GROUP} FROM transactions"
         f" WHERE {' AND '.join(conditions)} ORDER BY id",
         params,
     ).fetchall()
@@ -598,7 +657,7 @@ def _select_transactions(
     keys = ("id", "original_merchant", "original_amount", "merchant", "amount",
             "original_account_name", "friendly_account_name", "transaction_timestamp",
             "transaction_date", "category", "transaction_type", "notes", "reviewed", "manual",
-            "deleted_at")
+            "deleted_at", "split_group_id")
     items = [dict(zip(keys, row), tags=tags.get(row[0], [])) for row in rows]
     for item in items:
         item["reviewed"] = bool(item["reviewed"])

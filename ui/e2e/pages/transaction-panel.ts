@@ -116,3 +116,50 @@ export class TransactionPanel {
     await this.submitButton.click()
   }
 }
+
+/** The split view of the detail panel: a summary and a card per part. */
+export class SplitPanel {
+  readonly summary: Locator
+  readonly status: Locator
+  readonly splitEvenly: Locator
+  readonly addPart: Locator
+  readonly submitButton: Locator
+  readonly cancelButton: Locator
+  readonly closeButton: Locator
+
+  constructor(readonly root: Locator) {
+    this.summary = root.getByRole('progressbar', { name: 'Assigned' })
+    this.status = root.getByRole('status')
+    this.splitEvenly = root.getByRole('button', { name: 'Split evenly' })
+    this.addPart = root.getByRole('button', { name: 'Add part' })
+    this.submitButton = root.getByRole('button', { name: /^Split into \d+ transactions$/ })
+    this.cancelButton = root.getByRole('button', { name: 'Cancel', exact: true })
+    this.closeButton = root.getByRole('button', { name: 'Cancel split' })
+  }
+
+  part(n: number): Locator {
+    return this.root.getByRole('group', { name: `Part ${n}`, exact: true })
+  }
+
+  merchant(n: number): Locator {
+    return this.part(n).getByLabel('Merchant')
+  }
+
+  amount(n: number): Locator {
+    return this.part(n).getByLabel('Amount')
+  }
+
+  category(n: number, name: string): Locator {
+    return this.part(n).getByRole('group', { name: 'Category' }).getByRole('button', { name, exact: true })
+  }
+
+  removeButton(n: number): Locator {
+    return this.root.getByRole('button', { name: `Remove part ${n}` })
+  }
+
+  async addTag(n: number, name: string) {
+    const input = this.part(n).getByLabel('Add a tag')
+    await input.fill(name)
+    await input.press('Enter')
+  }
+}

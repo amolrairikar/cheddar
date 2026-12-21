@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
+  allocation,
+  amountToCents,
+  centsToText,
+  signedCents,
+  splitEvenly,
+  splitTransaction,
   UNCATEGORIZED,
   accountChoices,
   activePreset,
@@ -63,6 +69,7 @@ const tx = (over: Partial<Transaction> = {}): Transaction => ({
   reviewed: false,
   manual: false,
   deleted_at: null,
+  split_group_id: null,
   ...over,
 })
 
@@ -127,6 +134,18 @@ describe('request helpers', () => {
     await restoreTransactions([1])
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/transactions\/restore$/)
     expect(fetchMock.mock.calls[0][1].method).toBe('POST')
+  })
+
+  it('splits a transaction and returns its parts', async () => {
+    const parts = [
+      { merchant: 'A', amount: '-5.00', transaction_type: 'Expense' as const, transaction_date: '2026-12-18', category: null, tags: [], notes: null },
+      { merchant: 'B', amount: '-5.00', transaction_type: 'Expense' as const, transaction_date: '2026-12-18', category: 'Dining', tags: ['x'], notes: null },
+    ]
+    const fetchMock = stub(true, { transactions: [{ id: 4 }, { id: 9 }] })
+    expect(await splitTransaction(4, parts)).toEqual([{ id: 4 }, { id: 9 }])
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/transactions\/4\/split$/)
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ parts })
   })
 
   it('creates a category, with a color only when given', async () => {
@@ -550,5 +569,29 @@ describe('syncMessage', () => {
     expect(syncMessage({ parsed_count: 2, failed_count: 0, parsed: [tx('1'), summary] })).toBe(
       'Synced 1 new transaction',
     )
+  })
+})
+
+describe('splitting', () => {
+  it('shares cents evenly, giving the extra cents to the first part', () => {
+    expect(splitEvenly(1000, 3)).toEqual([334, 333, 333])
+    expect(splitEvenly(18432, 2)).toEqual([9216, 9216])
+    expect(splitEvenly(1, 3)).toEqual([1, 0, 0])
+  })
+
+  it('reads and writes cents', () => {
+    expect(amountToCents('$1,200.5')).toBe(120050)
+    expect(amountToCents('0.07')).toBe(7)
+    expect(amountToCents('abc')).toBeNull()
+    expect(centsToText(334)).toBe('3.34')
+    expect(signedCents({ amount: '-184.32' })).toBe(-18432)
+  })
+
+  it('compares the parts with the total', () => {
+    expect(allocation(-18432, [-12000, -6432])).toEqual({ remainder: 0, state: 'balanced' })
+    expect(allocation(-18432, [-10000, -6432])).toEqual({ remainder: -2000, state: 'left' })
+    expect(allocation(-18432, [-12000, -7432])).toEqual({ remainder: 1000, state: 'over' })
+    expect(allocation(5000, [3000])).toEqual({ remainder: 2000, state: 'left' })
+    expect(allocation(5000, [6000])).toEqual({ remainder: -1000, state: 'over' })
   })
 })

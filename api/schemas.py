@@ -128,6 +128,7 @@ class TransactionItem(BaseModel):
     reviewed: bool
     manual: bool
     deleted_at: str | None
+    split_group_id: str | None
 
 
 class TransactionListResponse(BaseModel):
@@ -207,6 +208,45 @@ class TransactionCreate(BaseModel):
             "tags": self.tags,
             "notes": self.notes or None,
         }
+
+
+MAX_SPLIT_PARTS = 20
+
+
+class SplitPart(BaseModel):
+    """One transaction of a split. Category, tags and notes are left empty when omitted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    merchant: NonBlank
+    amount: Amount
+    transaction_type: Literal["Income", "Expense"]
+    transaction_date: IsoDate
+    category: NonBlank | None = None
+    tags: list[NonBlank] = Field(default_factory=list)
+    notes: Notes | None = None
+
+    def values(self) -> dict[str, object]:
+        """The fields in the form the database layer takes, with blank notes left empty."""
+        return {
+            "merchant": self.merchant,
+            "amount": format(self.amount, "f"),
+            "transaction_type": self.transaction_type,
+            "transaction_date": self.transaction_date.isoformat(),
+            "category": self.category,
+            "tags": self.tags,
+            "notes": self.notes or None,
+        }
+
+
+class SplitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    parts: list[SplitPart] = Field(min_length=2, max_length=MAX_SPLIT_PARTS)
+
+
+class SplitResponse(BaseModel):
+    transactions: list[TransactionItem]
 
 
 class DeleteRequest(BaseModel):
