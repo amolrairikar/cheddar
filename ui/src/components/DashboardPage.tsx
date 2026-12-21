@@ -25,6 +25,9 @@ import {
   type Transaction,
 } from '@/lib/transactions'
 
+/** At most two cards per row, one on narrow screens. Shared with the loading placeholders. */
+const GRID_CLASS = 'grid grid-cols-1 gap-6 xl:grid-cols-2'
+
 const REVIEW_ROWS = 5
 const TOP_CATEGORIES = 5
 
@@ -41,7 +44,7 @@ function Placeholders() {
       aria-busy="true"
       aria-label="Loading dashboard"
       role="region"
-      className="grid gap-6 [grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr))]"
+      className={GRID_CLASS}
     >
       {[480, 480, 300, 300, 300, 300].map((h, i) => (
         <Skeleton key={i} style={{ height: h }} className="w-full rounded-xl" />
@@ -140,7 +143,7 @@ export function DashboardPage() {
             </Button>
           </div>
         )}
-        <div className="grid gap-6 [grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr))]">
+        <div className={GRID_CLASS}>
           <MonthlySpendingCard window={view.w} spend={view.cur} expectedIn={view.expectedIn} />
           <MonthComparisonCard window={view.w} cur={view.cur} prev={view.prev} />
           <ReviewCard rows={view.queue.rows} count={view.queue.count} onOpen={setOpenId} />
