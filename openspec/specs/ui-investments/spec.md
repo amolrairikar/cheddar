@@ -5,10 +5,10 @@ Shows the user how their investments have grown and what each account holds, usi
 ## Requirements
 
 ### Requirement: Investments page layout
-The UI SHALL serve an Investments page at the route `#investments`, and as its default page when no route is given. The page SHALL have a sidebar containing the cheddar logo and wordmark and a navigation list with Dashboard, Transactions and Investments entries, each with an icon, where the entry for the page being shown is marked as the current page (the Investments entry, on this page); the main area SHALL contain the growth chart section followed by the positions section. On wide screens the sidebar SHALL be visible and the user SHALL be able to collapse it to a narrow rail showing only icons and expand it again. On narrow screens the sidebar SHALL be hidden and SHALL open as an overlay from a visible trigger button. The page SHALL use the cheddar theme: a cream background, cheddar-yellow accents and dark brown text.
+The UI SHALL serve an Investments page at the route `#investments`. The page SHALL have a sidebar containing the cheddar logo and wordmark and a navigation list with Dashboard, Transactions and Investments entries, each with an icon, where the entry for the page being shown is marked as the current page (the Investments entry, on this page); the main area SHALL contain the growth chart section followed by the positions section. On wide screens the sidebar SHALL be visible and the user SHALL be able to collapse it to a narrow rail showing only icons and expand it again. On narrow screens the sidebar SHALL be hidden and SHALL open as an overlay from a visible trigger button. The page SHALL use the cheddar theme: a cream background, cheddar-yellow accents and dark brown text.
 
 #### Scenario: Page renders
-- **WHEN** a user opens the UI in a browser on a wide screen
+- **WHEN** a user opens the UI in a browser on a wide screen at an address ending in `#investments`
 - **THEN** the Investments page renders with the sidebar, the growth chart section and the positions section, and the Investments navigation entry is marked as current
 
 #### Scenario: Collapse the sidebar

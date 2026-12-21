@@ -105,6 +105,18 @@ describe('loading and layout', () => {
     expect(hiddenCards[0]).toBeEmptyDOMElement()
   })
 
+  it('lays the placeholders and the cards out in at most two columns', async () => {
+    mockApi()
+    renderPage()
+    const placeholders = screen.getByLabelText('Loading dashboard')
+    expect(placeholders).toHaveClass('grid-cols-1', 'xl:grid-cols-2')
+    expect(placeholders.className).not.toContain('auto-fit')
+    const card = await screen.findByRole('region', { name: 'Monthly spending' })
+    const grid = card.parentElement!
+    expect(grid).toHaveClass('grid-cols-1', 'xl:grid-cols-2')
+    expect(grid.className).not.toContain('auto-fit')
+  })
+
   it('uses the API clock and the month expected income', async () => {
     const { calls } = mockApi({ expectedIn: '8000' })
     renderPage()
