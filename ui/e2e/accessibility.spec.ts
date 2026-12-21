@@ -13,6 +13,14 @@ test.describe('axe scans', () => {
     expect((await axe(page)).violations).toEqual([])
   })
 
+  test('Transactions page with the split view open', async ({ page, transactions }) => {
+    await transactions.goto()
+    await transactions.openRow('Whole Foods')
+    await transactions.splitButton.click()
+    await transactions.split.addPart.click()
+    expect((await axe(page)).violations).toEqual([])
+  })
+
   test('Investments page has no contrast or naming violations', async ({ page, investments }) => {
     await investments.goto()
     expect((await axe(page)).violations).toEqual([])

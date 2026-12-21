@@ -34,6 +34,7 @@ import {
   runBulk,
   sameRange,
   sortTransactions,
+  splitTransaction,
   syncMessage,
   syncTransactions,
   tabCounts,
@@ -46,6 +47,7 @@ import {
   type SortKey,
   type Tab,
   type Transaction,
+  type SplitPartInput,
   type TransactionPatch,
   type CategoryGroup,
 } from '@/lib/transactions'
@@ -372,6 +374,39 @@ export function TransactionsPage() {
     return true
   }
 
+  /** Every field a split can change on the first part, for building its undo. */
+  const splitTouched: TransactionPatch = {
+    merchant: null,
+    amount: null,
+    transaction_date: null,
+    category: null,
+    transaction_type: null,
+    tags: [],
+    notes: null,
+  }
+
+  /** Split a transaction: the first part replaces it in the table and the others are added. */
+  const splitOne = async (before: Transaction, parts: SplitPartInput[]): Promise<boolean> => {
+    let items: Transaction[]
+    try {
+      items = await splitTransaction(before.id, parts)
+    } catch (error) {
+      console.error(error)
+      toast.error('Could not split the transaction. Nothing was changed.')
+      return false
+    }
+    const [first, ...added] = items
+    setTransactions((cur) => [...added, ...cur.map((t) => (t.id === first.id ? first : t))])
+    const hidden = filterTransactions(items, filters, tab).length < items.length
+    notify(`Split into ${items.length} transactions${hidden ? '. Some are hidden by the current filters' : ''}`, async () => {
+      const ids = added.map((t) => t.id)
+      await deleteTransactions(ids)
+      removeFromView(ids)
+      replace(await updateTransaction(before.id, inversePatch(before, splitTouched)))
+    })
+    return true
+  }
+
   // ------------------------------------------------------------ bulk actions
 
   const bulk = async (patchFor: (t: Transaction) => TransactionPatch, done: (n: number) => string) => {
@@ -447,6 +482,7 @@ export function TransactionsPage() {
         onPatch={(patch) => patchOne(open.id, patch)}
         onToggleReview={() => void (open.reviewed ? setReviewed(open, false) : markReviewed(open))}
         onDelete={() => void deleteIds([open.id])}
+        onSplit={(parts) => splitOne(open, parts)}
         onClose={closePanel}
       />
     ) : null

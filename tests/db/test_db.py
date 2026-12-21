@@ -1111,7 +1111,8 @@ def test_create_transaction(conn):
         "original_account_name": "Chase Sapphire", "friendly_account_name": None,
         "transaction_timestamp": "2026-12-19T00:00:00+00:00", "transaction_date": "2026-12-19",
         "category": "Dining", "transaction_type": "Expense", "notes": "With Sam",
-        "reviewed": False, "manual": True, "deleted_at": None, "tags": ["lunch", "team"]}
+        "reviewed": False, "manual": True, "deleted_at": None, "split_group_id": None,
+            "tags": ["lunch", "team"]}
     assert rows(conn, "SELECT source_email_id FROM transactions") == [(None,)]
 
 
@@ -1157,3 +1158,126 @@ def test_restore_transactions(conn):
     assert db.restore_transactions(conn, [2, 2]) == [2]
     assert db.restore_transactions(conn, []) == []
     assert db.restore_transactions(conn, [2]) == []
+
+
+# ---- splitting a transaction ----
+
+def part(amount, merchant="Whole Foods", **overrides):
+    return {"merchant": merchant, "amount": amount, "transaction_type": "Expense",
+            "transaction_date": "2026-12-18", **overrides}
+
+
+def split_ok(conn, transaction_id, parts):
+    """Split a transaction that must exist and return its parts."""
+    items = db.split_transaction(conn, transaction_id, parts)
+    assert items is not None
+    return items
+
+
+def saved_parsed(conn, amount="-184.32"):
+    with conn:
+        db.save_transaction(conn, tx("WHOLEFDS MKT", amount), "<1@x>")
+    return db.list_transactions(conn, deleted=False)[0]["id"]
+
+
+def test_older_database_gets_split_group_column(tmp_path):
+    path = str(tmp_path / "old.db")
+    make_pre_review_db(path)
+    with closing(db.connect(path)) as c:
+        assert "split_group_id" in {r[1] for r in rows(c, "PRAGMA table_info(transactions)")}
+        assert [i["split_group_id"] for i in db.list_transactions(c, deleted=False)] == [None]
+    with closing(db.connect(path)) as c:  # reopening changes nothing
+        assert [i["id"] for i in db.list_transactions(c, deleted=False)] == [1]
+
+
+def test_split_updates_the_first_part_and_creates_the_rest(conn):
+    original = saved_parsed(conn)
+    with conn:
+        items = split_ok(conn, original, [
+            part("-120.00", category="groceries", tags=["a"], notes="n"),
+            part("-64.32", merchant="Liquor", category="Alcohol & Bars", tags=["party"])])
+    assert items is not None
+    first, second = items
+    assert first["id"] == original and first["merchant"] == "Whole Foods"
+    assert (first["original_merchant"], first["original_amount"], first["manual"]) == (
+        "WHOLEFDS MKT", "-184.32", False)
+    assert (first["amount"], first["category"], first["tags"], first["notes"]) == (
+        "-120.00", "Groceries", ["a"], "n")
+    assert second["id"] != original
+    assert (second["merchant"], second["original_merchant"], second["amount"],
+            second["original_amount"], second["category"], second["tags"]) == (
+        "Liquor", "Liquor", "-64.32", "-64.32", "Alcohol & Bars", ["party"])
+    assert (second["original_account_name"], second["reviewed"], second["manual"],
+            second["transaction_date"]) == ("Chase 1234", False, True, "2026-12-18")
+    assert first["split_group_id"] and first["split_group_id"] == second["split_group_id"]
+    assert rows(conn, "SELECT source_email_id FROM transactions ORDER BY id") == [
+        ("<1@x>",), (None,)]
+
+
+def test_split_keeps_the_review_status_of_the_first_part(conn):
+    original = saved_parsed(conn)
+    with conn:
+        db.update_transaction(conn, original, {"reviewed": True})
+        first, second = split_ok(conn, original, [part("-100.00"), part("-84.32")])
+    assert (first["reviewed"], second["reviewed"]) == (True, False)
+
+
+def test_split_into_three_parts_in_order(conn):
+    original = saved_parsed(conn, "-90.00")
+    with conn:
+        items = split_ok(conn, original, [
+            part("-30.00", merchant="A"), part("-30.00", merchant="B"), part("-30.00", merchant="C")])
+    assert [i["merchant"] for i in items] == ["A", "B", "C"]
+    assert len({i["split_group_id"] for i in items}) == 1
+
+
+def test_split_amounts_must_add_up_to_the_edited_amount(conn):
+    original = saved_parsed(conn)
+    with conn:
+        db.update_transaction(conn, original, {"amount": "-100.00"})
+    with pytest.raises(db.SplitAmountError), conn:
+        db.split_transaction(conn, original, [part("-60.00"), part("-39.99")])
+    with conn:
+        assert db.split_transaction(conn, original, [part("-60.00"), part("-40.00")])
+
+
+def test_split_with_unknown_category_changes_nothing(conn):
+    original = saved_parsed(conn)
+    with pytest.raises(db.UnknownCategoryError), conn:
+        db.split_transaction(conn, original, [part("-100.00"), part("-84.32", category="Nope")])
+    assert [i["merchant"] for i in db.list_transactions(conn, deleted=False)] == ["WHOLEFDS MKT"]
+
+
+def test_split_missing_or_deleted_transaction_is_none(conn):
+    original = saved_parsed(conn)
+    assert db.split_transaction(conn, 99, [part("-1.00"), part("-183.32")]) is None
+    with conn:
+        db.soft_delete_transactions(conn, [original])
+    assert db.split_transaction(conn, original, [part("-100.00"), part("-84.32")]) is None
+
+
+def test_split_failure_midway_rolls_everything_back(conn, monkeypatch):
+    original = saved_parsed(conn)
+
+    def boom(*args):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(db, "_replace_tags", boom)
+    with pytest.raises(sqlite3.OperationalError), conn:
+        db.split_transaction(conn, original, [part("-100.00"), part("-84.32")])
+    [item] = db.list_transactions(conn, deleted=False)
+    assert (item["merchant"], item["amount"], item["split_group_id"]) == (
+        "WHOLEFDS MKT", "-184.32", None)
+
+
+def test_split_group_shows_only_while_two_parts_are_active(conn):
+    original = saved_parsed(conn)
+    with conn:
+        first, second = split_ok(conn, original, [part("-100.00"), part("-84.32")])
+        db.soft_delete_transactions(conn, [second["id"]])
+    [only] = db.list_transactions(conn, deleted=False)
+    assert only["split_group_id"] is None
+    with conn:
+        db.restore_transactions(conn, [second["id"]])
+    assert {i["split_group_id"] for i in db.list_transactions(conn, deleted=False)} == {
+        first["split_group_id"]}

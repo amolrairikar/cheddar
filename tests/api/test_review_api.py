@@ -141,7 +141,8 @@ def test_create_returns_201_with_the_transaction(client):
         "original_account_name": "Chase Sapphire", "friendly_account_name": None,
         "transaction_timestamp": "2026-12-19T00:00:00+00:00", "transaction_date": "2026-12-19",
         "category": "Dining", "transaction_type": "Expense", "tags": ["lunch"],
-        "notes": "With Sam", "reviewed": False, "manual": True, "deleted_at": None}
+        "notes": "With Sam", "reviewed": False, "manual": True, "deleted_at": None,
+        "split_group_id": None}
     assert stored(client) == [response.json()]
     assert query(db.DB_PATH, "SELECT source_email_id FROM transactions") == [(None,)]
 
@@ -527,3 +528,108 @@ def test_category_update_and_delete_allowed_cross_origin(client, method):
         "Origin": "http://127.0.0.1:3000", "Access-Control-Request-Method": method})
     assert response.status_code == 200
     assert method in response.headers["access-control-allow-methods"]
+
+
+# ---- split ----
+
+def split_body(*amounts, **first):
+    parts = [{"merchant": f"Part {n}", "amount": a, "transaction_type": "Expense",
+              "transaction_date": "2026-12-18"} for n, a in enumerate(amounts, 1)]
+    parts[0].update(first)
+    return {"parts": parts}
+
+
+def split(client, transaction_id, body):
+    return client.post(f"/transactions/{transaction_id}/split", json=body)
+
+
+def test_split_returns_every_part(client):
+    create(client, amount="-184.32")
+    response = split(client, 1, split_body("-120.00", "-64.32", category="dining", tags=["a"]))
+    assert response.status_code == 200
+    first, second = response.json()["transactions"]
+    assert (first["id"], first["amount"], first["category"], first["tags"]) == (
+        1, "-120.00", "Dining", ["a"])
+    assert (second["id"], second["amount"], second["reviewed"], second["manual"]) == (
+        2, "-64.32", False, True)
+    assert first["split_group_id"] and first["split_group_id"] == second["split_group_id"]
+    assert stored(client) == [first, second]
+
+
+def test_split_into_three(client):
+    create(client, amount="-9.00")
+    items = split(client, 1, split_body("-3.00", "-3.00", "-3.00")).json()["transactions"]
+    assert len(items) == 3
+
+
+@pytest.mark.parametrize("amounts", [("-100.00", "-84.31"), ("-100.00", "-84.33")])
+def test_split_amounts_that_do_not_add_up_change_nothing(client, amounts):
+    create(client, amount="-184.32")
+    before = stored(client)
+    response = split(client, 1, split_body(*amounts))
+    assert response.status_code == 422
+    assert stored(client) == before
+
+
+def test_split_unknown_category_is_422_and_changes_nothing(client):
+    create(client, amount="-10.00")
+    before = stored(client)
+    response = split(client, 1, split_body("-5.00", "-5.00", category="Nope"))
+    assert (response.status_code, response.json()) == (422, {"detail": "unknown category"})
+    assert stored(client) == before
+
+
+@pytest.mark.parametrize("amounts", [("-10.00",), tuple(["-0.50"] * 21)])
+def test_split_needs_two_to_twenty_parts(client, amounts):
+    create(client, amount="-10.00")
+    assert split(client, 1, split_body(*amounts)).status_code == 422
+    assert len(stored(client)) == 1
+
+
+def test_split_twenty_parts_is_allowed(client):
+    create(client, amount="-10.00")
+    assert split(client, 1, split_body(*["-0.50"] * 20)).status_code == 200
+
+
+@pytest.mark.parametrize("change", [
+    {"merchant": "  "}, {"amount": "abc"}, {"transaction_date": "2026-13-01"},
+    {"transaction_type": "Other"}, {"extra": 1}])
+def test_split_invalid_part_is_422(client, change):
+    create(client, amount="-10.00")
+    assert split(client, 1, split_body("-5.00", "-5.00", **change)).status_code == 422
+    assert len(stored(client)) == 1
+
+
+def test_split_missing_or_deleted_transaction_is_404(client):
+    assert split(client, 9, split_body("-5.00", "-5.00")).status_code == 404
+    create(client, amount="-10.00")
+    client.request("DELETE", "/transactions", json={"ids": [1]})
+    response = split(client, 1, split_body("-5.00", "-5.00"))
+    assert (response.status_code, response.json()) == (404, {"detail": "transaction not found"})
+    assert stored(client, deleted="true")[0]["split_group_id"] is None
+
+
+def test_split_database_failure_is_500_and_changes_nothing(client, monkeypatch):
+    create(client, amount="-10.00")
+    before = stored(client)
+    real = db.split_transaction
+
+    def boom(*args, **kwargs):
+        real(*args, **kwargs)
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(db, "split_transaction", boom)
+    response = split(client, 1, split_body("-5.00", "-5.00"))
+    assert response.status_code == 500
+    assert response.json() == {"detail": "could not split the transaction in the database"}
+    monkeypatch.setattr(db, "split_transaction", real)
+    assert stored(client) == before
+
+
+def test_split_is_not_blocked_by_a_refresh(client):
+    create(client, amount="-10.00")
+    assert main._refresh_lock.acquire(blocking=False)
+    try:
+        assert split(client, 1, split_body("-5.00", "-5.00")).status_code == 200
+    finally:
+        main._refresh_lock.release()

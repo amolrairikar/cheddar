@@ -19,6 +19,8 @@ export interface Transaction {
   reviewed: boolean
   manual: boolean
   deleted_at: string | null
+  /** Shared by the transactions of one split; null unless two or more of them are active. */
+  split_group_id: string | null
 }
 
 export type CategoryGroup = 'Income' | 'Expenses'
@@ -97,6 +99,28 @@ export function createTransaction(input: NewTransaction): Promise<Transaction> {
 
 export function updateTransaction(id: number, patch: TransactionPatch): Promise<Transaction> {
   return request('update', `/transactions/${id}`, { method: 'PATCH', json: patch })
+}
+
+/** One transaction of a split; the first updates the existing transaction, the rest are new. */
+export interface SplitPartInput {
+  merchant: string
+  amount: string
+  transaction_type: 'Income' | 'Expense'
+  transaction_date: string
+  category: string | null
+  tags: string[]
+  notes: string | null
+}
+
+export const MAX_SPLIT_PARTS = 20
+
+/** Split a transaction; resolves to its parts in order, the first being the updated original. */
+export async function splitTransaction(id: number, parts: SplitPartInput[]): Promise<Transaction[]> {
+  const body = await request<{ transactions: Transaction[] }>('split', `/transactions/${id}/split`, {
+    method: 'POST',
+    json: { parts },
+  })
+  return body.transactions
 }
 
 export function deleteTransactions(ids: number[]): Promise<{ deleted: number[]; not_found: number[] }> {
@@ -550,6 +574,43 @@ export function inversePatch(before: Transaction, patch: TransactionPatch): Tran
   if ('notes' in patch) inverse.notes = before.notes
   if ('reviewed' in patch) inverse.reviewed = before.reviewed
   return inverse
+}
+
+// ---------------------------------------------------------------- splitting
+
+/** Whole cents in typed amount text, or null when it is not a non-negative number. */
+export function amountToCents(text: string): number | null {
+  const parsed = parseAmount(text)
+  return parsed === null ? null : Math.round(Number(parsed) * 100)
+}
+
+/** Whole cents as editable amount text, such as 1234 -> "12.34". */
+export const centsToText = (cents: number) => (cents / 100).toFixed(2)
+
+/** The amount of a transaction in signed whole cents. */
+export const signedCents = (t: Pick<Transaction, 'amount'>) => Math.round(Number(t.amount) * 100)
+
+/** Share `total` cents among `count` parts as evenly as possible; the first gets any extra cents. */
+export function splitEvenly(total: number, count: number): number[] {
+  const each = Math.floor(total / count)
+  const extra = total - each * count
+  return Array.from({ length: count }, (_, i) => (i === 0 ? each + extra : each))
+}
+
+export interface Allocation {
+  /** Signed cents still to assign to reach the transaction's amount (zero when it adds up). */
+  remainder: number
+  state: 'balanced' | 'left' | 'over'
+}
+
+/**
+ * How `parts` (signed cents) compare with the transaction's signed `total`: an amount is "left"
+ * while the parts fall short of it and "over" once they pass it.
+ */
+export function allocation(total: number, parts: number[]): Allocation {
+  const remainder = total - parts.reduce((sum, p) => sum + p, 0)
+  if (remainder === 0) return { remainder, state: 'balanced' }
+  return { remainder, state: remainder * Math.sign(total) > 0 ? 'left' : 'over' }
 }
 
 /** Run `task` for each id, at most `limit` at a time, and say which succeeded and which failed. */

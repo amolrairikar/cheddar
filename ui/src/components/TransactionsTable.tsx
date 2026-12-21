@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, StickyNote } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Split, StickyNote } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { CategoryPill } from '@/components/CategoryPill'
 import { ReviewDot } from '@/components/ReviewDot'
@@ -129,6 +129,7 @@ export function TransactionsTable({
           <div className="flex items-center gap-2">
             <span data-testid="merchant" className="truncate font-medium">{t.merchant}</span>
             {t.notes && <StickyNote aria-label="Has notes" role="img" className="size-3.5 shrink-0 text-muted-foreground" />}
+            {t.split_group_id && <Split aria-label="Split transaction" role="img" className="size-3.5 shrink-0 text-muted-foreground" />}
             {!t.reviewed && (
               <Badge variant="outline" className="shrink-0 border-cheddar-line/40 bg-cheddar-tint">
                 Review

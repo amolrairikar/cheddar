@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
-import { TransactionPanel } from './transaction-panel'
+import { SplitPanel, TransactionPanel } from './transaction-panel'
 
 type Tab = 'Needs review' | 'Reviewed' | 'All'
 type FilterLabel = 'Category' | 'Account' | 'Tag' | 'Type'
@@ -22,6 +22,9 @@ export class TransactionsPage {
   readonly bulkBar: Locator
   readonly panel: Locator
   readonly form: TransactionPanel
+  readonly splitRegion: Locator
+  readonly split: SplitPanel
+  readonly splitButton: Locator
   readonly selectAll: Locator
   readonly notice: Locator
   readonly loading: Locator
@@ -42,6 +45,9 @@ export class TransactionsPage {
     this.bulkBar = page.getByRole('region', { name: 'Bulk actions' })
     this.panel = page.getByRole('region', { name: /^(Transaction details|Add transaction)$/ })
     this.form = new TransactionPanel(this.panel)
+    this.splitRegion = page.getByRole('region', { name: 'Split transaction' })
+    this.split = new SplitPanel(this.splitRegion)
+    this.splitButton = this.panel.getByRole('button', { name: 'Split transaction' })
     this.selectAll = page.getByLabel('Select all on this page')
     // Sonner renders notices as [data-sonner-toast] elements.
     this.notice = page.locator('[data-sonner-toast]')
