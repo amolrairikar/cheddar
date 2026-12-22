@@ -5,6 +5,7 @@ export type Route =
   | 'investments'
   | 'transactions'
   | 'recurring'
+  | 'reports'
   | 'settings/categories'
   | 'settings/rules'
 
@@ -15,6 +16,7 @@ export function parseRoute(hash: string): Route {
     name === 'investments' ||
     name === 'transactions' ||
     name === 'recurring' ||
+    name === 'reports' ||
     name === 'settings/categories' ||
     name === 'settings/rules'
   )

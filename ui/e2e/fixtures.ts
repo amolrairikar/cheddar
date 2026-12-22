@@ -6,6 +6,7 @@ import { API_URL, IN_RANGE } from './data'
 import { CategoriesPage } from './pages/categories'
 import { DashboardPage } from './pages/dashboard'
 import { InvestmentsPage } from './pages/investments'
+import { ReportsPage } from './pages/reports'
 import { Sidebar } from './pages/sidebar'
 import { TransactionsPage } from './pages/transactions'
 
@@ -41,6 +42,7 @@ export const test = base.extend<{
   categories: CategoriesPage
   dashboard: DashboardPage
   investments: InvestmentsPage
+  reports: ReportsPage
   sidebar: Sidebar
 }>({
   seed: [undefined, { option: true }],
@@ -53,6 +55,7 @@ export const test = base.extend<{
   categories: async ({ page }, use) => use(new CategoriesPage(page)),
   dashboard: async ({ page }, use) => use(new DashboardPage(page)),
   investments: async ({ page }, use) => use(new InvestmentsPage(page)),
+  reports: async ({ page }, use) => use(new ReportsPage(page)),
   sidebar: async ({ page }, use) => use(new Sidebar(page)),
 })
 

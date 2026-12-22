@@ -7,6 +7,7 @@ describe('parseRoute', () => {
     expect(parseRoute('#investments')).toBe('investments')
     expect(parseRoute('#transactions')).toBe('transactions')
     expect(parseRoute('#recurring')).toBe('recurring')
+    expect(parseRoute('#reports')).toBe('reports')
     expect(parseRoute('#settings/categories')).toBe('settings/categories')
     expect(parseRoute('#/Settings/Categories')).toBe('settings/categories')
     expect(parseRoute('#settings/rules')).toBe('settings/rules')

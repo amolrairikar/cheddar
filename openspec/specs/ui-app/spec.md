@@ -24,7 +24,7 @@ The system SHALL include a React + TypeScript frontend project in the `ui/` dire
 - **THEN** text renders in Geist and the page makes no request to a third-party font host
 
 ### Requirement: Page routing
-The UI SHALL show one page at a time, chosen by the URL hash: `#dashboard` shows the Dashboard page, `#investments` shows the Investments page, `#transactions` shows the Transactions page, `#recurring` shows the Recurring page, `#settings/categories` shows the Settings Categories page and `#settings/rules` shows the Settings Rules page. With no hash, or an unknown one, the UI SHALL show the Dashboard page. Changing the hash, including with the browser's back and forward buttons, SHALL switch the page without reloading it. The sidebar's Dashboard, Investments, Transactions and Recurring entries SHALL be links to their hashes and SHALL mark the entry for the page being shown as current. The sidebar SHALL also have a Settings section, headed "Settings" with a settings icon, below those entries. The heading SHALL NOT be a link. The section's first subsection SHALL be a Categories link to `#settings/categories` and its second a Rules link to `#settings/rules`, both indented under the heading; each SHALL be marked as current when its page is shown. The Recurring entry SHALL come after the Investments entry. A hash MAY carry a query after a `?`; the page SHALL be chosen by the part before the `?` alone, and on the Transactions page `open=<id>` SHALL open the transaction with that id in the detail panel, doing nothing if there is none. The UI SHALL NOT need a routing library.
+The UI SHALL show one page at a time, chosen by the URL hash: `#dashboard` shows the Dashboard page, `#investments` shows the Investments page, `#transactions` shows the Transactions page, `#recurring` shows the Recurring page, `#reports` shows the Reports page, `#settings/categories` shows the Settings Categories page and `#settings/rules` shows the Settings Rules page. With no hash, or an unknown one, the UI SHALL show the Dashboard page. Changing the hash, including with the browser's back and forward buttons, SHALL switch the page without reloading it. The sidebar's Dashboard, Investments, Transactions, Recurring and Reports entries SHALL be links to their hashes and SHALL mark the entry for the page being shown as current. The sidebar SHALL also have a Settings section, headed "Settings" with a settings icon, below those entries. The heading SHALL NOT be a link. The section's first subsection SHALL be a Categories link to `#settings/categories` and its second a Rules link to `#settings/rules`, both indented under the heading; each SHALL be marked as current when its page is shown. The Recurring entry SHALL come after the Investments entry, and the Reports entry after the Recurring entry. A hash MAY carry a query after a `?`; the page SHALL be chosen by the part before the `?` alone, and on the Transactions page `open=<id>` SHALL open the transaction with that id in the detail panel, doing nothing if there is none. The UI SHALL NOT need a routing library.
 
 #### Scenario: Default page
 - **WHEN** a user opens the UI with no hash
@@ -93,3 +93,11 @@ The UI SHALL show one page at a time, chosen by the URL hash: `#dashboard` shows
 #### Scenario: Unknown transaction in link
 - **WHEN** the address ends in `#transactions?open=999999` and no such transaction exists
 - **THEN** the Transactions page is shown with no detail panel open
+
+#### Scenario: Navigate to Reports
+- **WHEN** a user activates the Reports entry in the sidebar
+- **THEN** the Reports page is shown, the address ends in `#reports` and the Reports entry is marked as current
+
+#### Scenario: Direct link to Reports
+- **WHEN** a user opens the UI at an address ending in `#reports`
+- **THEN** the Reports page is shown

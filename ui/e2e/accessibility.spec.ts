@@ -23,6 +23,21 @@ test.describe('axe scans', () => {
     expect((await axe(page)).violations).toEqual([])
   })
 
+  test('Reports page has no contrast or naming violations, with the drawer, editor and Cash Flow', async ({ page, reports }) => {
+    await reports.goto()
+    expect((await axe(page)).violations).toEqual([])
+    await reports.tile('Dining').click()
+    await expect(reports.drawer).toBeVisible()
+    expect((await axe(page)).violations).toEqual([])
+    await reports.recent(TX.oliveGarden).click()
+    await expect(reports.back('Dining')).toBeVisible()
+    expect((await axe(page)).violations).toEqual([])
+    await page.keyboard.press('Escape')
+    await reports.tab('Cash Flow').click()
+    await expect(reports.flows).toBeVisible()
+    expect((await axe(page)).violations).toEqual([])
+  })
+
   test('Investments page has no contrast or naming violations', async ({ page, investments }) => {
     await investments.goto()
     expect((await axe(page)).violations).toEqual([])
