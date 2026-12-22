@@ -13,7 +13,7 @@ export class Sidebar {
     this.wordmark = page.getByText('cheddar', { exact: true })
   }
 
-  link(name: 'Dashboard' | 'Transactions' | 'Investments' | 'Recurring'): Locator {
+  link(name: 'Dashboard' | 'Transactions' | 'Investments' | 'Recurring' | 'Reports'): Locator {
     return this.nav.getByRole('link', { name })
   }
 

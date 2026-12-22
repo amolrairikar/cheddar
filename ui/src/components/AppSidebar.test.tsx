@@ -37,6 +37,17 @@ describe('Recurring entry', () => {
   })
 })
 
+describe('Reports entry', () => {
+  it('links to #reports after Recurring and is current when shown', () => {
+    renderSidebar('reports')
+    const link = screen.getByRole('link', { name: 'Reports' })
+    expect(link).toHaveAttribute('href', '#reports')
+    expect(link).toHaveAttribute('aria-current', 'page')
+    const names = screen.getAllByRole('link').map((l) => l.textContent)
+    expect(names.indexOf('Reports')).toBe(names.indexOf('Recurring') + 1)
+  })
+})
+
 describe('Dashboard entry', () => {
   it('links to #dashboard and is current only on the dashboard', () => {
     renderSidebar('dashboard')

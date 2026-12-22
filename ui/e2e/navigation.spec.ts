@@ -20,6 +20,14 @@ test.describe('routing and sidebar', () => {
     await expect(sidebar.link('Investments')).not.toHaveAttribute('aria-current')
   })
 
+  test('the Reports entry opens the Reports page', async ({ page, sidebar, investments, reports }) => {
+    await investments.goto()
+    await sidebar.link('Reports').click()
+    await expect(reports.heading).toBeVisible()
+    await expect(page).toHaveURL(/#reports$/)
+    await expect(sidebar.link('Reports')).toHaveAttribute('aria-current', 'page')
+  })
+
   test('an unknown hash falls back to the Dashboard', async ({ page }) => {
     await page.goto('/#nonsense')
     await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()

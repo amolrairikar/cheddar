@@ -3,6 +3,7 @@ import { CategoriesPage } from '@/components/CategoriesPage'
 import { DashboardPage } from '@/components/DashboardPage'
 import { InvestmentsPage } from '@/components/InvestmentsPage'
 import { RecurringPage } from '@/components/RecurringPage'
+import { ReportsPage } from '@/components/ReportsPage'
 import { RulesPage } from '@/components/RulesPage'
 import { TransactionsPage } from '@/components/TransactionsPage'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
@@ -24,13 +25,16 @@ export default function App() {
           <div
             className={cn(
               'mx-auto flex w-full min-w-0 flex-col gap-8 px-6 pt-8 pb-16',
-              route === 'transactions' || route === 'dashboard' ? 'max-w-[1440px]' : 'max-w-[1040px]',
+              // Reports has no cap: its charts grow with the window.
+              route === 'reports' ? '' : route === 'transactions' || route === 'dashboard' ? 'max-w-[1440px]' : 'max-w-[1040px]',
             )}
           >
             {route === 'transactions' ? (
               <TransactionsPage />
             ) : route === 'recurring' ? (
               <RecurringPage />
+            ) : route === 'reports' ? (
+              <ReportsPage />
             ) : route === 'settings/categories' ? (
               <CategoriesPage />
             ) : route === 'settings/rules' ? (
