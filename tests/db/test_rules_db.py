@@ -905,6 +905,17 @@ def test_preview_of_a_split_counts_reviewed_as_skipped(conn):
     assert (second["id"], second["outcome"]) == (reviewed, "skipped")
 
 
+def test_preview_of_an_already_split_transaction_has_nothing_to_change(conn):
+    make(conn, amount="-10.00")
+    split = {"split": [{"percent": 50, "category": "Dining"}, {"percent": 50}]}
+    made = new_rule(conn, actions=split)["rule"]
+    conn.commit()
+    got = db.preview_rule(conn, name="p", conditions=merchant_is("netflix"), actions=split,
+                          rule_id=made["id"])
+    assert got["matched"] == 1
+    assert [t["changes"] for t in got["sample"]] == [[]]
+
+
 def test_preview_with_nothing_matching_has_an_empty_sample(conn):
     make(conn)
     got = db.preview_rule(conn, name="p", conditions=merchant_is("zzz"),
