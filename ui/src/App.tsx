@@ -10,7 +10,6 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/s
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useRoute } from '@/lib/route'
-import { cn } from '@/lib/utils'
 
 export default function App() {
   const route = useRoute()
@@ -22,13 +21,7 @@ export default function App() {
           <div className="flex h-14 items-center border-b px-3">
             <SidebarTrigger className="size-11" />
           </div>
-          <div
-            className={cn(
-              'mx-auto flex w-full min-w-0 flex-col gap-8 px-6 pt-8 pb-16',
-              // Reports has no cap: its charts grow with the window.
-              route === 'reports' ? '' : route === 'transactions' || route === 'dashboard' ? 'max-w-[1440px]' : 'max-w-[1040px]',
-            )}
-          >
+          <div className="flex w-full min-w-0 flex-col gap-8 px-6 pt-8 pb-16">
             {route === 'transactions' ? (
               <TransactionsPage />
             ) : route === 'recurring' ? (

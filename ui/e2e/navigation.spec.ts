@@ -70,3 +70,19 @@ test.describe('routing and sidebar', () => {
     })
   })
 })
+
+test.describe('window width', () => {
+  test.use({ viewport: { width: 2400, height: 1000 } })
+
+  for (const route of ['dashboard', 'transactions', 'investments', 'recurring', 'reports', 'settings/categories', 'settings/rules']) {
+    test(`${route} has no width limit`, async ({ page }) => {
+      await page.goto(`/#${route}`)
+      // The page's container is the last child of main, below the sidebar toggle bar.
+      const main = page.getByRole('main')
+      const content = main.locator(':scope > div').last()
+      await expect(content).toBeVisible()
+      expect((await content.boundingBox())?.width).toBe((await main.boundingBox())?.width)
+      await expect(content).toHaveCSS('max-width', 'none')
+    })
+  }
+})

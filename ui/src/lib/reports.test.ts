@@ -145,3 +145,42 @@ describe('tile labels', () => {
     expect(tileLabels(40, 100, 'Groceries', '$1,200')).toEqual({ showName: false, showAmount: false })
   })
 })
+
+describe('refunds', () => {
+  const list = [
+    spend('-100.00', '2026-12-01', { category: 'Dining' }),
+    spend('-60.00', '2026-12-02', { category: 'Dining' }),
+    spend('40.00', '2026-12-03', { category: 'Dining' }),
+    spend('-20.00', '2026-12-04', { category: 'Shopping' }),
+    spend('50.00', '2026-12-05', { category: 'Shopping' }),
+  ]
+
+  it('nets category totals and drops a net-refunded category', () => {
+    expect(categoryTotals(list, CATEGORIES, 'expense', 'month', TODAY)).toMatchObject([
+      { name: 'Dining', cents: 12000, share: 1 },
+    ])
+  })
+
+  it('takes the largest and average from purchases, and the total net of refunds', () => {
+    expect(categoryDetail(list, 'Dining', 'expense', TODAY)).toMatchObject({
+      count: 3,
+      largest: 10000,
+      averageTransaction: 8000,
+      total: 12000,
+    })
+  })
+
+  it('nets the months', () => {
+    expect(cashFlowMonths(list, TODAY, 1)).toEqual([{ month: '2026-12', income: 0, expense: 9000, net: -9000 }])
+  })
+
+  it('feeds "Income" from a net-refunded category and balances the flows', () => {
+    const { nodes, links } = sankeyData(list, CATEGORIES, TODAY, 1)!
+    const hub = nodes.findIndex((n) => n.role === 'hub')
+    const into = links.filter((l) => l.target === hub)
+    const out = links.filter((l) => l.source === hub)
+    expect(into.map((l) => [l.name, l.value])).toEqual([['Shopping', 30], ['From savings', 90]])
+    expect(out.map((l) => [l.name, l.value])).toEqual([['Dining', 120]])
+    expect(nodes[hub].cents).toBe(3000)
+  })
+})

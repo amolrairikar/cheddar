@@ -1,5 +1,5 @@
 import { shiftMonth } from './recurring'
-import { direction, magnitude, type Transaction } from './transactions'
+import { direction, netCents, type Transaction } from './transactions'
 
 /** Spend more than this multiple of the pace is "over pace"; up to it is "near pace". */
 export const OVER_PACE_RATIO = 1.1
@@ -38,7 +38,7 @@ function dailyCents(list: Transaction[], month: string, throughDay: number, dir:
   for (const t of list) {
     if (!active(t) || t.transaction_date.slice(0, 7) !== month || direction(t) !== dir) continue
     const day = Number(t.transaction_date.slice(8, 10))
-    if (day >= 1 && day <= throughDay) totals[day] += Math.round(magnitude(t) * 100)
+    if (day >= 1 && day <= throughDay) totals[day] += netCents(t)
   }
   return totals
 }
@@ -131,15 +131,18 @@ export function topCategories(
     if (!active(t) || t.transaction_date.slice(0, 7) !== month || direction(t) !== 'expense') continue
     const day = Number(t.transaction_date.slice(8, 10))
     if (day < 1 || day > throughDay) continue
-    const cents = Math.round(magnitude(t) * 100)
+    const cents = netCents(t)
     const name = t.category ?? UNCATEGORIZED_LABEL
     sums.set(name, (sums.get(name) ?? 0) + cents)
     total += cents
   }
-  const rows = [...sums.entries()]
+  // A category refunded as much as it spent, or more, has no bar; shares are of the bars' categories.
+  const positive = [...sums.entries()].filter(([, cents]) => cents > 0)
+  const shared = positive.reduce((sum, [, cents]) => sum + cents, 0)
+  const rows = positive
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, n)
-    .map(([name, cents]) => ({ name, amount: cents / 100, share: total === 0 ? 0 : cents / total }))
+    .map(([name, cents]) => ({ name, amount: cents / 100, share: cents / shared }))
   return { total: total / 100, rows }
 }
 

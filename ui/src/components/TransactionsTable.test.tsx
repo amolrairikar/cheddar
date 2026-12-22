@@ -51,6 +51,7 @@ describe('amounts', () => {
       // Stored negative with type Income reads as income; no type falls back to the sign.
       tx({ merchant: 'Refund', amount: '-18.23', transaction_type: 'Income' }),
       tx({ merchant: 'Untyped', amount: '-7.77', transaction_type: null }),
+      tx({ merchant: 'Reimbursed', amount: '50.00', transaction_type: 'Expense' }),
     ])
     const amount = (m: string) => screen.getByText(m).closest('tr')!.querySelector('td:last-child')!
     expect(amount('Expense')).toHaveTextContent('−$54.20')
@@ -59,6 +60,8 @@ describe('amounts', () => {
     expect(amount('Income')).toHaveClass('text-gain')
     expect(amount('Refund')).toHaveTextContent('+$18.23')
     expect(amount('Untyped')).toHaveTextContent('−$7.77')
+    expect(amount('Reimbursed')).toHaveTextContent('+$50.00')
+    expect(amount('Reimbursed')).toHaveClass('text-gain')
   })
 })
 

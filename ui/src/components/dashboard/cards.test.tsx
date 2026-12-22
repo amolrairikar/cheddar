@@ -294,3 +294,25 @@ describe('CashFlowCard', () => {
     expect(rows[18]).toHaveTextContent('Dec 18$0$90Down+$3,549')
   })
 })
+
+describe('refunds', () => {
+  it('shows a refund day as money in, on the chart and in the table', () => {
+    const days = cashFlowDays([spend('2026-12-01', '50', { amount: '50' })], '2026-12', 1)
+    const tip = render(<CashFlowTip active payload={[{ payload: { ...days[0], range: [0, 50], up: true } }]} month="Dec" />)
+    expect(lines(tip.container)).toEqual(['Dec 1', 'Income $0', 'Expenses +$50', 'Cumulative +$50'])
+    tip.unmount()
+    render(<CashFlowCard days={days} month="2026-12" />)
+    expect(within(screen.getByRole('table')).getAllByRole('row')[1]).toHaveTextContent('Dec 1$0+$50Up+$50')
+  })
+
+  it('shows a refund to review in green', () => {
+    render(<ReviewCard count={1} rows={[spend('2026-12-01', '50', { amount: '50' })]} onOpen={vi.fn()} />)
+    expect(screen.getByText('+$50.00')).toHaveClass('text-gain')
+  })
+
+  it('extends the spending axis below zero', () => {
+    render(<MonthlySpendingCard window={W} spend={[0, -200, ...Array(20).fill(-200)]} expectedIn={0} />)
+    const ticks = [...document.querySelectorAll('.recharts-yAxis-tick-labels text, .recharts-yAxis text')]
+    expect(ticks.map((t) => t.textContent)).toContain('-$200')
+  })
+})

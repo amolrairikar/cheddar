@@ -239,3 +239,26 @@ describe('niceAxis', () => {
     expect(axis.max).toBeGreaterThan(0)
   })
 })
+
+describe('refunds', () => {
+  const list = [
+    spend('2026-12-01', '120', { category: 'Dining' }),
+    spend('2026-12-02', '50', { category: 'Dining', amount: '50' }),
+    spend('2026-12-02', '30', { category: 'Groceries' }),
+    spend('2026-12-02', '40', { category: 'Shopping', amount: '40' }),
+  ]
+
+  it('reduces cumulative spend and raises cash flow', () => {
+    expect(cumulativeSpend(list, '2026-12', 2)).toEqual([0, 120, 60])
+    expect(cashFlowDays(list, '2026-12', 2)[1]).toMatchObject({ expenses: -60, from: -120, to: -60 })
+  })
+
+  it('nets each category, leaving out those without positive spend', () => {
+    const { total, rows } = topCategories(list, '2026-12', 2, 5)
+    expect(total).toBe(60)
+    expect(rows).toEqual([
+      { name: 'Dining', amount: 70, share: 0.7 },
+      { name: 'Groceries', amount: 30, share: 0.3 },
+    ])
+  })
+})

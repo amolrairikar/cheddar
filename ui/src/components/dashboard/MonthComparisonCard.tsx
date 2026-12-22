@@ -51,7 +51,7 @@ export function MonthComparisonCard({
   const [hovering, setHovering] = useState(false)
   const cmp = compareAt(prev, w.day, w.prevDays)
   const rows = useMemo(() => compareRows(cur, prev, w.day, w.days, w.prevDays), [cur, prev, w])
-  const axis = niceAxis(0, Math.max(cur[w.day], prev[w.prevDays]))
+  const axis = niceAxis(Math.min(...cur, ...prev), Math.max(...cur, ...prev))
   const cm = shortMonth(w.month)
   const pm = shortMonth(w.prevMonth)
 

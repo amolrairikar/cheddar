@@ -26,7 +26,7 @@ The UI SHALL provide a Dashboard page, shown at `#dashboard`, with the heading "
 - **THEN** the page shows an error with a Retry button, and the last data shown stays visible if there was any
 
 ### Requirement: Monthly spending card
-The Monthly spending card SHALL show the month's cumulative spend by day, from the first of the month through today, as a line chart. Spend SHALL be the total of the absolute amounts of active Expense transactions dated on or before each day of the month. The card SHALL show the spend so far as a large figure with the text "spent of <amount> expected this month", where the expected income is `summary.expected_in` from `GET /recurring` for the month. The chart SHALL show a dotted horizontal line at the expected income with a label, and a dashed pace line rising in a straight line from zero to the expected income over the days of the month, so that pace on day D of N days is the expected income times D divided by N. Each segment of the spend line SHALL be colored by the ratio of cumulative spend to pace on that day: green at or below 1, amber above 1 and up to 1.1, and red above 1.1. Hovering or tapping a day SHALL show a tooltip with the date, the spend, the pace and the difference as text ("$50 over pace" or "$50 under pace"), and SHALL mark that day on the chart. The tooltip SHALL be hidden when the pointer leaves the chart. When the month has no expected income, the pace and expected-income lines SHALL be omitted, the spend line SHALL be a single neutral color and the figure's text SHALL read "spent, no income expected this month".
+The Monthly spending card SHALL show the month's cumulative spend by day, from the first of the month through today, as a line chart. Spend SHALL be the net of active Expense transactions dated on or before each day of the month: negative amounts add to it and refunds (positive amounts) reduce it. The chart's axis SHALL cover the spend when it is below zero. The card SHALL show the spend so far as a large figure with the text "spent of <amount> expected this month", where the expected income is `summary.expected_in` from `GET /recurring` for the month. The chart SHALL show a dotted horizontal line at the expected income with a label, and a dashed pace line rising in a straight line from zero to the expected income over the days of the month, so that pace on day D of N days is the expected income times D divided by N. Each segment of the spend line SHALL be colored by the ratio of cumulative spend to pace on that day: green at or below 1, amber above 1 and up to 1.1, and red above 1.1. Hovering or tapping a day SHALL show a tooltip with the date, the spend, the pace and the difference as text ("$50 over pace" or "$50 under pace"), and SHALL mark that day on the chart. The tooltip SHALL be hidden when the pointer leaves the chart. When the month has no expected income, the pace and expected-income lines SHALL be omitted, the spend line SHALL be a single neutral color and the figure's text SHALL read "spent, no income expected this month".
 
 #### Scenario: Under pace
 - **WHEN** the expected income is $9,300 for a 31-day month and the spend on day 21 is $5,100
@@ -55,6 +55,10 @@ The Monthly spending card SHALL show the month's cumulative spend by day, from t
 #### Scenario: No expected income
 - **WHEN** the month's `expected_in` is 0
 - **THEN** no pace line is drawn and the spend line is one neutral color
+
+#### Scenario: Reimbursement reduces spend
+- **WHEN** the month has a `-120.00` dinner and a `50.00` Expense reimbursement
+- **THEN** the spend is $70
 
 ### Requirement: Month comparison card
 The This month vs. last month card SHALL show two cumulative spend lines on a shared day-of-month axis: the current month through today and the previous month for all of its days. Spend SHALL be computed as for the Monthly spending card. The card SHALL show the current spend so far as a large figure with the text "spent vs. <amount> by <previous month abbreviation> <today's day>", where the amount is the previous month's cumulative spend through the same day of the month, or through its last day when it has fewer days. The lines SHALL differ in color and the previous month's final total SHALL be labelled at the end of its line. Hovering or tapping a day SHALL show a tooltip with two lines, "<Month> <day>: <amount>" for each month, with a dash for a month that has no such day or has not reached it.
@@ -114,7 +118,7 @@ The Edit Transaction panel opened from the Dashboard SHALL have the same fields,
 - **THEN** it is saved when the field loses focus, an invalid amount is not saved and shows the same error, and the spend figures of the cards update
 
 ### Requirement: Top spending categories card
-The Top spending categories card SHALL show a horizontal bar chart of the five categories with the largest spend in the current month through today, largest first, using the same spend definition as the Monthly spending card. Expense transactions without a category SHALL be grouped as "Uncategorized". Each bar SHALL be labelled with the category name at its left and its amount at its right, SHALL start at a common baseline, and SHALL be scaled so the largest bar fills most of the available width. A bar SHALL use its category's color, or a neutral color when the category has none. Hovering a bar SHALL dim the other bars and show a tooltip with the category, its amount and its share of the month's spend. When fewer than five categories have spend, only those SHALL be shown, and when there is none the card SHALL read "No spending yet this month".
+The Top spending categories card SHALL show a horizontal bar chart of the five categories with the largest spend in the current month through today, largest first, using the same spend definition as the Monthly spending card, netted per category. A category whose net spend is zero or less SHALL NOT be shown. Expense transactions without a category SHALL be grouped as "Uncategorized". Each bar SHALL be labelled with the category name at its left and its amount at its right, SHALL start at a common baseline, and SHALL be scaled so the largest bar fills most of the available width. A bar SHALL use its category's color, or a neutral color when the category has none. Hovering a bar SHALL dim the other bars and show a tooltip with the category, its amount and its share of the spend of all categories with positive net spend. When fewer than five categories have spend, only those SHALL be shown, and when there is none the card SHALL read "No spending yet this month".
 
 #### Scenario: Five largest
 - **WHEN** seven categories have spend this month
@@ -132,8 +136,16 @@ The Top spending categories card SHALL show a horizontal bar chart of the five c
 - **WHEN** no expense falls in the month so far
 - **THEN** the card reads "No spending yet this month" and shows no bars
 
+#### Scenario: Refund nets against its category
+- **WHEN** Dining has $120 of purchases and a $50 refund this month
+- **THEN** the Dining bar shows $70
+
+#### Scenario: Fully reimbursed category
+- **WHEN** a category's refunds equal or exceed its purchases this month
+- **THEN** it has no bar
+
 ### Requirement: Cash flow card
-The Cash flow card SHALL show a waterfall chart of the month's daily cash flow from the first of the month through today. For each day, income SHALL be the total of active Income transactions and expenses the total of active Expense transactions dated that day. Each day SHALL have one bar floating from the previous day's running net total to that day's running net total, where the running total starts at zero on the first of the month. A bar SHALL be green when the day's net is positive or zero and red when it is negative, and thin connector lines SHALL join consecutive bars. The chart SHALL show a labelled zero line and an axis that covers the lowest and highest running totals. Hovering a day SHALL dim the other bars and show a tooltip with the date, that day's income, that day's expenses and the running total. The chart SHALL NOT show a separate total bar.
+The Cash flow card SHALL show a waterfall chart of the month's daily cash flow from the first of the month through today. For each day, income SHALL be the total of active Income transactions and expenses the net of active Expense transactions dated that day, with refunds (positive amounts) reducing them; when a day's refunds exceed its purchases, the tooltip SHALL show the day's expenses as a positive amount. Each day SHALL have one bar floating from the previous day's running net total to that day's running net total, where the running total starts at zero on the first of the month. A bar SHALL be green when the day's net is positive or zero and red when it is negative, and thin connector lines SHALL join consecutive bars. The chart SHALL show a labelled zero line and an axis that covers the lowest and highest running totals. Hovering a day SHALL dim the other bars and show a tooltip with the date, that day's income, that day's expenses and the running total. The chart SHALL NOT show a separate total bar.
 
 #### Scenario: Payday
 - **WHEN** a $2,850 paycheck and $211 of expenses are dated on the 17th and the running total before it is $1,000
@@ -150,6 +162,10 @@ The Cash flow card SHALL show a waterfall chart of the month's daily cash flow f
 #### Scenario: Negative running total
 - **WHEN** expenses on the first days exceed income
 - **THEN** the bars and the axis extend below the zero line and the zero line remains labelled
+
+#### Scenario: Refund day
+- **WHEN** a day has only a $50 refund
+- **THEN** its bar goes up by $50 and is green, and the tooltip shows "Expenses +$50"
 
 ### Requirement: Charts are accessible without color or a pointer
 Each chart SHALL have an accessible name and a text summary of its key figures. Each chart that plots values by day SHALL also offer them as a table that is available to assistive technology, and the Top spending categories card SHALL show every category's name and amount as text, so the values can be read without hovering. Status SHALL NOT be conveyed by color alone: the over or under pace state SHALL be given as text in the Monthly spending tooltip and summary, and the direction of each cash flow bar SHALL be given as text in its tooltip and the table. Text and chart colors SHALL meet a contrast of 4.5:1 for text and 3:1 for lines and bars against their background. Interactive rows and buttons SHALL be reachable and operable by keyboard and have a touch target of at least 44 pixels in height.

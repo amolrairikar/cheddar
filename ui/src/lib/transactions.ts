@@ -240,9 +240,24 @@ export function magnitude(t: Pick<Transaction, 'amount'>): number {
   return Math.abs(Number(t.amount))
 }
 
-/** The amount as a signed number: positive for income, negative for an expense. */
+/** An expense with a positive amount, such as a reimbursement: money in that offsets spending. */
+export function isRefund(t: Pick<Transaction, 'amount' | 'transaction_type'>): boolean {
+  return direction(t) === 'expense' && Number(t.amount) > 0
+}
+
+export function isMoneyIn(t: Pick<Transaction, 'amount' | 'transaction_type'>): boolean {
+  return direction(t) === 'income' || isRefund(t)
+}
+
+/** Whole cents this adds to its direction's total: negative for a refund. */
+export function netCents(t: Pick<Transaction, 'amount' | 'transaction_type'>): number {
+  const cents = Math.round(magnitude(t) * 100)
+  return isRefund(t) ? -cents : cents
+}
+
+/** The amount as a signed number: positive for income and refunds, negative for other expenses. */
 export function signedValue(t: Pick<Transaction, 'amount' | 'transaction_type'>): number {
-  return direction(t) === 'income' ? magnitude(t) : -magnitude(t)
+  return isMoneyIn(t) ? magnitude(t) : -magnitude(t)
 }
 
 /**
@@ -256,15 +271,15 @@ export function parseAmount(text: string): string | null {
   return `${whole || '0'}${fraction ? `.${fraction}` : ''}`
 }
 
-/** The amount to store for a typed magnitude: negative for an expense, positive for income. */
-export function storedAmount(magnitudeText: string, dir: Direction): string {
+/** The amount to store for a typed magnitude: positive for income and refunds, negative for other expenses. */
+export function storedAmount(magnitudeText: string, dir: Direction, refund = false): string {
   const digits = magnitudeText.replace(/^[-+]/, '')
-  return dir === 'expense' && Number(digits) !== 0 ? `-${digits}` : digits
+  return dir === 'expense' && !refund && Number(digits) !== 0 ? `-${digits}` : digits
 }
 
 /** The amount with its sign for display: "+$18.23" or "−$18.23". */
 export function formatSigned(t: Pick<Transaction, 'amount' | 'transaction_type'>): string {
-  return `${direction(t) === 'income' ? '+' : '−'}${formatCents(magnitude(t))}`
+  return `${isMoneyIn(t) ? '+' : '−'}${formatCents(magnitude(t))}`
 }
 
 /** The amount as editable text, without a sign or thousands separators. */

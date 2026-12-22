@@ -66,7 +66,7 @@ export function MonthlySpendingCard({
   const hasIncome = expectedIn > 0
   const pace = useMemo(() => pacePoints(expectedIn, w.days), [expectedIn, w.days])
   const month = shortMonth(w.month)
-  const axis = niceAxis(0, Math.max(expectedIn, spend[w.day]))
+  const axis = niceAxis(Math.min(...spend), Math.max(expectedIn, ...spend))
   const segs = useMemo(() => (hasIncome ? segments(spend, pace, w.day) : []), [hasIncome, spend, pace, w.day])
 
   const rows = useMemo(() => {

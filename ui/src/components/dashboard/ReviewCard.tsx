@@ -1,7 +1,7 @@
 import { ArrowRight } from 'lucide-react'
 import { DashCard } from '@/components/dashboard/chart'
 import { UNCATEGORIZED_LABEL } from '@/lib/dashboard'
-import { accountName, direction, formatDay, formatSigned, type Transaction } from '@/lib/transactions'
+import { accountName, formatDay, formatSigned, isMoneyIn, type Transaction } from '@/lib/transactions'
 import { cn } from '@/lib/utils'
 
 /** The most recent unreviewed transactions; activating one opens it for editing. */
@@ -53,7 +53,7 @@ export function ReviewCard({
                     {formatDay(t.transaction_date, false)} · {accountName(t)} · {t.category ?? UNCATEGORIZED_LABEL}
                   </span>
                 </span>
-                <span className={cn('shrink-0 font-semibold tabular-nums', direction(t) === 'income' && 'text-gain')}>
+                <span className={cn('shrink-0 font-semibold tabular-nums', isMoneyIn(t) && 'text-gain')}>
                   {formatSigned(t)}
                 </span>
               </button>

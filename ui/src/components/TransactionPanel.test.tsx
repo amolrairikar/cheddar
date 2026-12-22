@@ -420,3 +420,30 @@ describe('set by rule note', () => {
     expect(screen.queryByText(/by rule/)).not.toBeInTheDocument()
   })
 })
+
+describe('refunds', () => {
+  const refund = () => tx({ amount: '50.00', transaction_type: 'Expense' })
+
+  it('keeps a refund positive when its amount is edited', async () => {
+    const { user, onPatch } = renderEdit(refund())
+    expect(screen.getByText('+$50.00')).toHaveClass('text-gain')
+    const amount = screen.getByLabelText('Amount')
+    await user.clear(amount)
+    await user.type(amount, '45')
+    await user.tab()
+    expect(onPatch).toHaveBeenCalledWith({ amount: '45' })
+  })
+
+  it.each([
+    ['a refund', refund(), '25.00', 'Expense'],
+    ['a purchase', tx({ amount: '-50.00' }), '-25.00', 'Expense'],
+    ['income', tx({ amount: '50.00', transaction_type: 'Income' }), '25.00', 'Income'],
+  ])('splits %s into parts of its sign', async (_, transaction, amount, type) => {
+    const { user, onSplit } = renderEdit(transaction)
+    await user.click(screen.getByRole('button', { name: 'Split transaction' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Fully assigned')
+    await user.click(screen.getByRole('button', { name: /^Split into/ }))
+    const part = expect.objectContaining({ amount, transaction_type: type })
+    expect(onSplit).toHaveBeenCalledWith([part, part])
+  })
+})
