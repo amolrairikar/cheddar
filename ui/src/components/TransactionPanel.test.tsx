@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AddPanel, EditPanel } from '@/components/TransactionPanel'
 import type { Transaction } from '@/lib/transactions'
+import { mockApi, fail } from '@/test/api'
 import { CATEGORIES, tx } from '@/test/fixtures'
 
 const shared = () => ({
@@ -12,7 +13,11 @@ const shared = () => ({
   onClose: vi.fn(),
 })
 
-function renderEdit(transaction: Transaction = tx(), onPatch = vi.fn(async () => true)) {
+function renderEdit(
+  transaction: Transaction = tx(),
+  onPatch = vi.fn(async () => true),
+  onRuleCreated = vi.fn(),
+) {
   const onSplit = vi.fn(async () => true)
   const props = shared()
   render(
@@ -23,10 +28,11 @@ function renderEdit(transaction: Transaction = tx(), onPatch = vi.fn(async () =>
       onToggleReview={vi.fn()}
       onDelete={vi.fn()}
       onSplit={onSplit}
+      onRuleCreated={onRuleCreated}
       {...props}
     />,
   )
-  return { user: userEvent.setup(), onPatch, onSplit, ...props }
+  return { user: userEvent.setup(), onPatch, onSplit, onRuleCreated, ...props }
 }
 
 describe('editing a transaction', () => {
@@ -258,5 +264,159 @@ describe('split view', () => {
     await s.user.click(s.submit())
     expect(s.onSplit).toHaveBeenCalled()
     expect(screen.getByRole('region', { name: 'Split transaction' })).toBeInTheDocument()
+  })
+})
+
+
+afterEach(() => vi.unstubAllGlobals())
+
+const starbucks = (over: Partial<Transaction> = {}) =>
+  tx({
+    original_merchant: 'STARBUCKS #4412',
+    merchant: 'Starbucks',
+    category: 'Dining',
+    tags: ['coffee'],
+    pinned_fields: ['merchant', 'category', 'tags'],
+    ...over,
+  })
+
+describe('create rule card', () => {
+  it('names the edited fields', () => {
+    renderEdit(starbucks({ pinned_fields: ['category'] }))
+    expect(screen.getByText('You changed category on this transaction.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create rule' })).toBeInTheDocument()
+  })
+
+  it('names several fields', () => {
+    renderEdit(starbucks())
+    expect(screen.getByText('You changed merchant, category and tags on this transaction.')).toBeInTheDocument()
+  })
+
+  it('is not shown without edits, for review alone, or for a split', () => {
+    const { unmount } = render(<div />)
+    unmount()
+    for (const t of [tx(), tx({ pinned_fields: ['reviewed'] }), starbucks({ split_group_id: 'g' })]) {
+      const view = render(
+        <EditPanel
+          transaction={t}
+          pending={false}
+          onPatch={vi.fn(async () => true)}
+          onToggleReview={vi.fn()}
+          onDelete={vi.fn()}
+          onSplit={vi.fn(async () => true)}
+          {...shared()}
+        />,
+      )
+      expect(screen.queryByRole('button', { name: 'Create rule' })).not.toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  it('opens the prefilled view, and Cancel returns to the transaction', async () => {
+    mockApi({ 'POST /rules/preview': { matched: 11, would_change: 11, unchanged: 0, skipped: 0, sample: [] } })
+    const { user } = renderEdit(starbucks())
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    const view = screen.getByRole('region', { name: 'Create rule' })
+    expect(within(view).getByLabelText('Name')).toHaveValue('Starbucks')
+    expect(within(view).getByLabelText('Value')).toHaveValue('STARBUCKS #4412')
+    expect(within(view).getByRole('checkbox', { name: 'Rename merchant' })).toBeChecked()
+    expect(within(view).getByRole('checkbox', { name: 'Set category' })).toBeChecked()
+    expect(within(view).getByRole('checkbox', { name: 'Add tags' })).toBeChecked()
+    expect(within(view).getByRole('checkbox', { name: 'Mark reviewed' })).not.toBeChecked()
+    expect(await within(view).findByText('11 transactions match: 11 would change', {}, { timeout: 2000 })).toBeInTheDocument()
+    expect(within(view).queryByText(/skipped/)).not.toBeInTheDocument()
+    expect(within(view).getByText(/overwrites these fields on matching transactions, including ones you edited by hand/)).toBeInTheDocument()
+    await user.click(within(view).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('region', { name: 'Transaction details' })).toBeInTheDocument()
+  })
+
+  it('previews the prefilled rule without naming the transaction', async () => {
+    const calls = mockApi({ 'POST /rules/preview': { matched: 1, would_change: 1, unchanged: 0, skipped: 0, sample: [] } })
+    const { user } = renderEdit(starbucks())
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    await waitFor(() => expect(calls.some((c) => c.path === '/rules/preview')).toBe(true), { timeout: 2000 })
+    expect(calls.find((c) => c.path === '/rules/preview')?.body).not.toHaveProperty('from_transaction_id')
+  })
+
+  it('creates the rule and returns to the details', async () => {
+    const calls = mockApi({
+      'POST /rules/preview': { matched: 1, would_change: 1, unchanged: 0, skipped: 0, sample: [] },
+      'POST /rules': { rule: { id: 1 }, result: { changed: 11, skipped: 3 } },
+    })
+    const t = starbucks()
+    const { user, onRuleCreated } = renderEdit(t)
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    await user.click(within(screen.getByRole('region', { name: 'Create rule' })).getByRole('button', { name: 'Create rule' }))
+    await waitFor(() => expect(onRuleCreated).toHaveBeenCalledOnce())
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/rules')?.body).toEqual({
+      name: 'Starbucks',
+      conditions: [{ field: 'merchant', operator: 'contains', value: 'STARBUCKS #4412' }],
+      actions: { fields: { category: 'Dining', merchant: 'Starbucks', tags: ['coffee'] } },
+    })
+    expect(screen.getByRole('region', { name: 'Transaction details' })).toBeInTheDocument()
+  })
+
+  it('stays open with the values when creating fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockApi({
+      'POST /rules/preview': { matched: 1, would_change: 1, unchanged: 0, skipped: 0, sample: [] },
+      'POST /rules': () => fail(500),
+    })
+    const { user, onRuleCreated } = renderEdit(starbucks())
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    const view = screen.getByRole('region', { name: 'Create rule' })
+    await user.click(within(view).getByRole('button', { name: 'Create rule' }))
+    expect(await within(view).findByRole('alert')).toHaveTextContent('Could not create the rule')
+    expect(within(view).getByLabelText('Name')).toHaveValue('Starbucks')
+    expect(onRuleCreated).not.toHaveBeenCalled()
+  })
+
+  it('explains a 422', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockApi({
+      'POST /rules/preview': { matched: 1, would_change: 1, unchanged: 0, skipped: 0, sample: [] },
+      'POST /rules': () => fail(422),
+    })
+    const { user } = renderEdit(starbucks())
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    const view = screen.getByRole('region', { name: 'Create rule' })
+    await user.click(within(view).getByRole('button', { name: 'Create rule' }))
+    expect(await within(view).findByRole('alert')).toHaveTextContent('The rule was not accepted')
+  })
+
+  it('goes back with the back button, and closes with Close panel', async () => {
+    mockApi({ 'POST /rules/preview': { matched: 0, would_change: 0, unchanged: 0, skipped: 0, sample: [] } })
+    const { user, onClose } = renderEdit(starbucks())
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    await user.click(screen.getByRole('button', { name: 'Back to transaction' }))
+    expect(screen.getByRole('region', { name: 'Transaction details' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    await user.click(screen.getByLabelText('Name'))
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('region', { name: 'Transaction details' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    await user.click(screen.getByRole('button', { name: 'Close panel' }))
+    expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('set by rule note', () => {
+  it('names each rule, linked to the Rules page, and its fields', () => {
+    renderEdit(
+      tx({
+        applied_rules: [
+          { id: 1, name: 'Coffee', fields: ['category', 'tags'] },
+          { id: 2, name: 'Costco', fields: ['split'] },
+        ],
+      }),
+    )
+    expect(screen.getByText(/Set by rule/)).toHaveTextContent('Set by rule “Coffee”: category and tags.')
+    expect(screen.getByRole('link', { name: '“Coffee”' })).toHaveAttribute('href', '#settings/rules')
+    expect(screen.getByText(/Split by rule/)).toHaveTextContent('Split by rule “Costco”.')
+  })
+
+  it('is not shown when no rule set anything', () => {
+    renderEdit(tx())
+    expect(screen.queryByText(/by rule/)).not.toBeInTheDocument()
   })
 })

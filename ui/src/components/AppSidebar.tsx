@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   LayoutDashboard,
   Repeat,
+  ListOrdered,
   Settings,
   Tag,
   TrendingUp,
@@ -88,6 +89,22 @@ export function AppSidebar({ route }: { route: Route }) {
                 >
                   <Tag />
                   <span>Categories</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className="ml-3.5 h-10 w-[calc(100%-0.875rem)] text-[15px] group-data-[collapsible=icon]:ml-0 group-data-[collapsible=icon]:w-8"
+                  isActive={route === 'settings/rules'}
+                  tooltip="Rules"
+                  render={
+                    <a
+                      href="#settings/rules"
+                      aria-current={route === 'settings/rules' ? 'page' : undefined}
+                    />
+                  }
+                >
+                  <ListOrdered />
+                  <span>Rules</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>

@@ -126,7 +126,7 @@ export function TransactionsPage() {
   const searchRef = useRef<HTMLInputElement>(null)
   const wide = useMediaQuery('(min-width: 1100px)')
 
-  const { byId, tags, latest, pending, patchOne, unlinkOther, setReviewed, ensureCategory, removeFromView, deleteIds, splitOne } =
+  const { byId, tags, latest, pending, reloadTransactions, patchOne, unlinkOther, setReviewed, ensureCategory, removeFromView, deleteIds, splitOne } =
     useTransactionEditing({
       transactions,
       setTransactions,
@@ -374,6 +374,7 @@ export function TransactionsPage() {
         onNewCategory={ensureCategory}
         onPatch={(patch, message) => patchOne(open.id, patch, message)}
         onUnlinkOther={unlinkOther}
+        onRuleCreated={() => void reloadTransactions()}
         onToggleReview={() => void (open.reviewed ? setReviewed(open, false) : markReviewed(open))}
         onDelete={() => void deleteIds([open.id])}
         onSplit={(parts) => splitOne(open, parts)}

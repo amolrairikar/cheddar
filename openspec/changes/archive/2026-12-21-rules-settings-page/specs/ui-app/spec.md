@@ -1,0 +1,72 @@
+## MODIFIED Requirements
+
+### Requirement: Page routing
+The UI SHALL show one page at a time, chosen by the URL hash: `#dashboard` shows the Dashboard page, `#investments` shows the Investments page, `#transactions` shows the Transactions page, `#recurring` shows the Recurring page, `#settings/categories` shows the Settings Categories page and `#settings/rules` shows the Settings Rules page. With no hash, or an unknown one, the UI SHALL show the Dashboard page. Changing the hash, including with the browser's back and forward buttons, SHALL switch the page without reloading it. The sidebar's Dashboard, Investments, Transactions and Recurring entries SHALL be links to their hashes and SHALL mark the entry for the page being shown as current. The sidebar SHALL also have a Settings section, headed "Settings" with a settings icon, below those entries. The heading SHALL NOT be a link. The section's first subsection SHALL be a Categories link to `#settings/categories` and its second a Rules link to `#settings/rules`, both indented under the heading; each SHALL be marked as current when its page is shown. The Recurring entry SHALL come after the Investments entry. A hash MAY carry a query after a `?`; the page SHALL be chosen by the part before the `?` alone, and on the Transactions page `open=<id>` SHALL open the transaction with that id in the detail panel, doing nothing if there is none. The UI SHALL NOT need a routing library.
+
+#### Scenario: Default page
+- **WHEN** a user opens the UI with no hash
+- **THEN** the Dashboard page is shown and the Dashboard entry is marked as current
+
+#### Scenario: Navigate by the sidebar
+- **WHEN** a user activates the Transactions entry in the sidebar
+- **THEN** the Transactions page is shown, the address ends in `#transactions` and the Transactions entry is marked as current
+
+#### Scenario: Navigate to Dashboard
+- **WHEN** a user activates the Dashboard entry in the sidebar
+- **THEN** the Dashboard page is shown, the address ends in `#dashboard` and the Dashboard entry is marked as current
+
+#### Scenario: Direct link to Dashboard
+- **WHEN** a user opens the UI at an address ending in `#dashboard`
+- **THEN** the Dashboard page is shown
+
+#### Scenario: Navigate to Settings
+- **WHEN** a user activates the Categories entry under Settings in the sidebar
+- **THEN** the Settings Categories page is shown, the address ends in `#settings/categories` and the Categories entry is marked as current
+
+#### Scenario: Navigate to Rules
+- **WHEN** a user activates the Rules entry under Settings in the sidebar
+- **THEN** the Settings Rules page is shown, the address ends in `#settings/rules`, the Rules entry is marked as current and the Categories entry is not
+
+#### Scenario: Direct link to rules
+- **WHEN** a user opens the UI at an address ending in `#settings/rules`
+- **THEN** the Settings Rules page is shown
+
+#### Scenario: Settings heading is not a link
+- **WHEN** a user activates the "Settings" heading in the sidebar
+- **THEN** the page does not change
+
+#### Scenario: Direct link
+- **WHEN** a user opens the UI at an address ending in `#transactions`
+- **THEN** the Transactions page is shown
+
+#### Scenario: Direct link to settings
+- **WHEN** a user opens the UI at an address ending in `#settings/categories`
+- **THEN** the Settings Categories page is shown
+
+#### Scenario: Back button
+- **WHEN** a user navigates from Investments to Transactions and presses the browser's back button
+- **THEN** the Investments page is shown and its entry is marked as current
+
+#### Scenario: Unknown hash
+- **WHEN** a user opens the UI at an address ending in `#nowhere`
+- **THEN** the Dashboard page is shown
+
+#### Scenario: Navigate to Recurring
+- **WHEN** a user activates the Recurring entry in the sidebar
+- **THEN** the Recurring page is shown, the address ends in `#recurring` and the Recurring entry is marked as current
+
+#### Scenario: Direct link to Recurring
+- **WHEN** a user opens the UI at an address ending in `#recurring`
+- **THEN** the Recurring page is shown
+
+#### Scenario: Open a transaction by link
+- **WHEN** a user opens the UI at an address ending in `#transactions?open=12` and a transaction with id 12 exists
+- **THEN** the Transactions page is shown with transaction 12 open in the detail panel
+
+#### Scenario: Direct link to Investments
+- **WHEN** a user opens the UI at an address ending in `#investments`
+- **THEN** the Investments page is shown and the Investments entry is marked as current
+
+#### Scenario: Unknown transaction in link
+- **WHEN** the address ends in `#transactions?open=999999` and no such transaction exists
+- **THEN** the Transactions page is shown with no detail panel open

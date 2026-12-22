@@ -9,6 +9,8 @@ describe('parseRoute', () => {
     expect(parseRoute('#recurring')).toBe('recurring')
     expect(parseRoute('#settings/categories')).toBe('settings/categories')
     expect(parseRoute('#/Settings/Categories')).toBe('settings/categories')
+    expect(parseRoute('#settings/rules')).toBe('settings/rules')
+    expect(parseRoute('#/Settings/Rules')).toBe('settings/rules')
   })
 
   it('defaults to the dashboard for an empty hash', () => {

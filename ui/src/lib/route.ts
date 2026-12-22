@@ -1,6 +1,12 @@
 import { useSyncExternalStore } from 'react'
 
-export type Route = 'dashboard' | 'investments' | 'transactions' | 'recurring' | 'settings/categories'
+export type Route =
+  | 'dashboard'
+  | 'investments'
+  | 'transactions'
+  | 'recurring'
+  | 'settings/categories'
+  | 'settings/rules'
 
 /** The page a URL hash selects; no hash or an unknown one selects the Dashboard. */
 export function parseRoute(hash: string): Route {
@@ -9,7 +15,8 @@ export function parseRoute(hash: string): Route {
     name === 'investments' ||
     name === 'transactions' ||
     name === 'recurring' ||
-    name === 'settings/categories'
+    name === 'settings/categories' ||
+    name === 'settings/rules'
   )
     return name
   return 'dashboard'
