@@ -1,4 +1,5 @@
 import imaplib
+import json
 import os
 import socket
 import sqlite3
@@ -343,6 +344,40 @@ def test_database_failure_is_500_and_moves_nothing(client, database, monkeypatch
     assert not main._refresh_lock.locked()
 
 
+def add_rule_row(path, actions):
+    """A rule that matches every transaction, stored directly."""
+    with closing(db.connect(str(path))) as conn, conn:
+        conn.execute(
+            "INSERT INTO rules (name, position, conditions, actions, created_at)"
+            " VALUES ('all', 1, '[]', ?, 'now')", (json.dumps(actions),))
+
+
+def test_refresh_applies_rules_to_new_transactions(client, database):
+    add_rule_row(database, {"fields": {"category": "Gas"}})
+    FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
+    assert client.post("/refresh").status_code == 200
+    assert query(database, "SELECT category FROM transactions") == [("Gas",)]
+    assert query(database, "SELECT field, rule_id FROM transaction_rule_effects") == [
+        ("category", 1)]
+
+
+def test_refresh_that_cannot_apply_rules_saves_nothing_and_moves_nothing(
+    client, database, monkeypatch
+):
+    add_rule_row(database, {"fields": {"category": "Gas"}})
+    FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
+
+    def boom(*args):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(db, "apply_rules", boom)
+    response = client.post("/refresh")
+    assert response.status_code == 500
+    assert query(database, "SELECT count(*) FROM transactions") == [(0,)]
+    assert set(FakeIMAP.messages) == {"1"}
+    assert FakeIMAP.folders["transactions-processed"] == {}
+
+
 def test_unusable_database_path_is_500(client, tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "missing-dir" / "x.db"))
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
@@ -538,7 +573,8 @@ def test_update_fields_leaves_others_unchanged(client, database):
     changes = {"category": " Travel ", "transaction_type": "Expense", "tags": ["work"]}
     response = patch(client, 1, changes)
     assert response.status_code == 200
-    expected = {**before[0], **changes, "category": "Travel"}
+    expected = {**before[0], **changes, "category": "Travel",
+                "pinned_fields": ["category", "transaction_type", "tags"]}
     assert response.json() == expected
     assert stored(client) == [expected, before[1]]
 

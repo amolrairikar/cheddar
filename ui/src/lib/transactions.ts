@@ -26,6 +26,16 @@ export interface Transaction {
   recurrence: Recurrence | null
   /** The id of the transaction holding the rule this one is part of (its own id when it holds one), or null. */
   recurring_transaction_id: number | null
+  /** Fields the user edited by hand and no rule has set since; a rule that sets one overwrites it. */
+  pinned_fields: string[]
+  /** Rules that set fields on this transaction, in rule order. A rule's `fields` may include 'split'. */
+  applied_rules: AppliedRule[]
+}
+
+export interface AppliedRule {
+  id: number
+  name: string
+  fields: string[]
 }
 
 export type CategoryGroup = 'Income' | 'Expenses'

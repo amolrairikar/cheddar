@@ -3,6 +3,7 @@ import { CategoriesPage } from '@/components/CategoriesPage'
 import { DashboardPage } from '@/components/DashboardPage'
 import { InvestmentsPage } from '@/components/InvestmentsPage'
 import { RecurringPage } from '@/components/RecurringPage'
+import { RulesPage } from '@/components/RulesPage'
 import { TransactionsPage } from '@/components/TransactionsPage'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
@@ -32,6 +33,8 @@ export default function App() {
               <RecurringPage />
             ) : route === 'settings/categories' ? (
               <CategoriesPage />
+            ) : route === 'settings/rules' ? (
+              <RulesPage />
             ) : route === 'investments' ? (
               <InvestmentsPage />
             ) : (

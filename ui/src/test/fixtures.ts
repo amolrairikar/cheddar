@@ -23,6 +23,8 @@ export const tx = (over: Partial<Transaction> = {}): Transaction => ({
   split_group_id: null,
   recurrence: null,
   recurring_transaction_id: null,
+  pinned_fields: [],
+  applied_rules: [],
   ...over,
 })
 
@@ -41,3 +43,19 @@ export const CATEGORIES: Category[] = [
   category('Paycheck', 'Income'),
   category('Bonus', 'Income'),
 ]
+
+import type { Rule } from '@/lib/rules'
+
+let nextRuleId = 1
+
+/** A rule that sets a category on transactions whose merchant contains text. */
+export const rule = (over: Partial<Rule> = {}): Rule => ({
+  id: nextRuleId++,
+  name: 'Coffee',
+  position: 1,
+  enabled: true,
+  conditions: [{ field: 'merchant', operator: 'contains', value: 'starbucks' }],
+  actions: { fields: { category: 'Dining' } },
+  matched_count: 3,
+  ...over,
+})

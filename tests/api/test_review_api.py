@@ -142,7 +142,8 @@ def test_create_returns_201_with_the_transaction(client):
         "transaction_timestamp": "2026-12-19T00:00:00+00:00", "transaction_date": "2026-12-19",
         "category": "Dining", "transaction_type": "Expense", "tags": ["lunch"],
         "notes": "With Sam", "reviewed": False, "manual": True, "deleted_at": None,
-        "split_group_id": None, "recurrence": None, "recurring_transaction_id": None}
+        "split_group_id": None, "recurrence": None, "recurring_transaction_id": None,
+        "pinned_fields": ["category", "notes", "tags"], "applied_rules": []}
     assert stored(client) == [response.json()]
     assert query(db.DB_PATH, "SELECT source_email_id FROM transactions") == [(None,)]
 

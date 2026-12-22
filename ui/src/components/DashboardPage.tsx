@@ -172,6 +172,7 @@ export function DashboardPage() {
               onNewCategory={editing.ensureCategory}
               onPatch={(patch, message) => editing.patchOne(open.id, patch, message)}
               onUnlinkOther={editing.unlinkOther}
+              onRuleCreated={() => void editing.reloadTransactions()}
               onToggleReview={() =>
                 void (open.reviewed ? editing.setReviewed(open, false) : markReviewed(open))
               }

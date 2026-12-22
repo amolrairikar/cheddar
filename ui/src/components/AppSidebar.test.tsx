@@ -1,10 +1,11 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { AppSidebar } from '@/components/AppSidebar'
+import type { Route } from '@/lib/route'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
-function renderSidebar(route: 'dashboard' | 'investments' | 'recurring') {
+function renderSidebar(route: Route) {
   // The sidebar reads the viewport width through matchMedia.
   window.matchMedia ??= ((query: string) => ({
     matches: false, media: query, onchange: null,
@@ -49,5 +50,24 @@ describe('Dashboard entry', () => {
     renderSidebar('investments')
     expect(screen.getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current')
     expect(screen.getByRole('link', { name: 'Investments' })).toHaveAttribute('aria-current', 'page')
+  })
+})
+
+describe('Settings entries', () => {
+  it('lists Categories then Rules, each current only on its page', () => {
+    renderSidebar('settings/rules')
+    const rules = screen.getByRole('link', { name: 'Rules' })
+    expect(rules).toHaveAttribute('href', '#settings/rules')
+    expect(rules).toHaveAttribute('aria-current', 'page')
+    const categories = screen.getByRole('link', { name: 'Categories' })
+    expect(categories).not.toHaveAttribute('aria-current')
+    const names = screen.getAllByRole('link').map((l) => l.textContent)
+    expect(names.indexOf('Rules')).toBe(names.indexOf('Categories') + 1)
+  })
+
+  it('marks Categories, not Rules, on the categories page', () => {
+    renderSidebar('settings/categories')
+    expect(screen.getByRole('link', { name: 'Categories' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Rules' })).not.toHaveAttribute('aria-current')
   })
 })

@@ -68,6 +68,8 @@ const tx = (over: Partial<Transaction> = {}): Transaction => ({
   notes: null,
   reviewed: false,
   manual: false,
+  pinned_fields: [],
+  applied_rules: [],
   deleted_at: null,
   split_group_id: null,
   recurrence: null,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from email_parser.loading import LoadResult
 from email_parser.parsing.models import ParseResult, PositionSummary
@@ -14,6 +14,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PlainSerializer,
     StrictBool,
     StringConstraints,
     model_serializer,
@@ -204,6 +205,14 @@ class RecurrenceItem(RecurrenceRule):
     anchor_date: str
 
 
+class AppliedRule(BaseModel):
+    """A rule that set fields on a transaction, and which fields."""
+
+    id: int
+    name: str
+    fields: list[str]
+
+
 class TransactionItem(BaseModel):
     id: int
     original_merchant: str
@@ -224,6 +233,9 @@ class TransactionItem(BaseModel):
     split_group_id: str | None
     recurrence: RecurrenceItem | None = None
     recurring_transaction_id: int | None = None
+    # The fields the user changed by hand, which rules never change.
+    pinned_fields: list[str] = Field(default_factory=list)
+    applied_rules: list[AppliedRule] = Field(default_factory=list)
 
 
 class TransactionListResponse(BaseModel):
@@ -430,3 +442,245 @@ class RecurringResponse(BaseModel):
     grace_days: int
     occurrences: list[RecurringOccurrence]
     summary: RecurringSummary
+
+
+# ---- rules ----
+
+RuleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+RuleNotes = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+RowId = Annotated[int, Field(ge=1, le=2**63 - 1, strict=True)]
+MAX_CONDITIONS = 10
+
+
+def _plain(value: Decimal) -> str:
+    return format(value, "f")
+
+
+# Stored and returned as plain decimal text, so "70" stays "70" and no exponent appears.
+RuleAmount = Annotated[
+    Decimal, Field(ge=0, max_digits=20), PlainSerializer(_plain, return_type=str)]
+Percent = Annotated[
+    Decimal, Field(gt=0, le=100, max_digits=20), PlainSerializer(_plain, return_type=str)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class MerchantCondition(_Strict):
+    field: Literal["merchant"]
+    operator: Literal["contains", "equals"]
+    value: NonBlank
+
+
+class AmountCondition(_Strict):
+    field: Literal["amount"]
+    operator: Literal["equals", "at_least", "at_most"]
+    value: RuleAmount
+
+
+class AmountBetweenCondition(_Strict):
+    field: Literal["amount"]
+    operator: Literal["between"]
+    min: RuleAmount
+    max: RuleAmount
+
+    @model_validator(mode="after")
+    def _ordered(self) -> AmountBetweenCondition:
+        if self.min > self.max:
+            raise ValueError("min must not be above max")
+        return self
+
+
+class AccountCondition(_Strict):
+    field: Literal["account"]
+    operator: Literal["is"]
+    value: NonBlank
+
+
+class TypeCondition(_Strict):
+    field: Literal["type"]
+    operator: Literal["is"]
+    value: Literal["Income", "Expense"]
+
+
+Condition = (MerchantCondition | AmountCondition | AmountBetweenCondition | AccountCondition
+             | TypeCondition)
+Conditions = Annotated[list[Condition], Field(min_length=1, max_length=MAX_CONDITIONS)]
+
+
+class FieldActions(_Strict):
+    """What a rule sets: at least one of these. Only the fields given are stored."""
+
+    category: NonBlank | None = None
+    merchant: NonBlank | None = None
+    tags: Annotated[list[NonBlank], Field(min_length=1)] | None = None
+    transaction_type: Literal["Income", "Expense"] | None = None
+    reviewed: Literal[True] | None = None
+    notes: RuleNotes | None = None
+
+    @model_validator(mode="after")
+    def _sets_something(self) -> FieldActions:
+        if not self.model_dump():
+            raise ValueError("fields must set at least one field")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_empty(self, handler):
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
+class SplitPercentPart(_Strict):
+    percent: Percent
+    category: NonBlank | None = None
+
+
+class SplitRemainderPart(_Strict):
+    remainder: Literal[True]
+    category: NonBlank | None = None
+
+
+MAX_RULE_SPLIT_PARTS = 20
+
+
+class FieldsAction(_Strict):
+    fields: FieldActions
+
+
+class SplitAction(_Strict):
+    split: Annotated[list[SplitPercentPart | SplitRemainderPart],
+                     Field(min_length=2, max_length=MAX_RULE_SPLIT_PARTS)]
+
+    @model_validator(mode="after")
+    def _adds_up(self) -> SplitAction:
+        *others, last = self.split
+        if any(isinstance(part, SplitRemainderPart) for part in others):
+            raise ValueError("only the last part can be the remainder")
+        total = sum((part.percent for part in others if isinstance(part, SplitPercentPart)),
+                    Decimal(0))
+        if isinstance(last, SplitRemainderPart):
+            if total >= 100:
+                raise ValueError("the percents before the remainder must add up to less than 100")
+        elif total + last.percent != 100:
+            raise ValueError("the percents must add up to 100")
+        return self
+
+
+RuleActions = FieldsAction | SplitAction
+
+
+def conditions_json(conditions: list[Condition]) -> list[dict[str, Any]]:
+    """The conditions as they are stored."""
+    return [condition.model_dump(mode="json") for condition in conditions]
+
+
+def actions_json(actions: FieldsAction | SplitAction) -> dict[str, Any]:
+    """The actions as they are stored."""
+    return actions.model_dump(mode="json")
+
+
+class RuleCreate(_Strict):
+    name: RuleName
+    conditions: Conditions
+    actions: RuleActions
+    enabled: StrictBool = True
+    position: Annotated[int, Field(ge=1, strict=True)] | None = None
+
+
+class RuleUpdate(_Strict):
+    """The fields to change; at least one, none null. ``position`` is not accepted."""
+
+    name: RuleName | None = None
+    enabled: StrictBool | None = None
+    conditions: Conditions | None = None
+    actions: RuleActions | None = None
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> RuleUpdate:
+        if not self.model_fields_set:
+            raise ValueError("a rule update needs something to change")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("fields cannot be null")
+        return self
+
+
+    def changes(self) -> dict[str, Any]:
+        """Only the fields the client sent, as the database layer takes them."""
+        changes: dict[str, Any] = {}
+        if self.name is not None:
+            changes["name"] = self.name
+        if self.enabled is not None:
+            changes["enabled"] = self.enabled
+        if self.conditions is not None:
+            changes["conditions"] = conditions_json(self.conditions)
+        if self.actions is not None:
+            changes["actions"] = actions_json(self.actions)
+        return changes
+
+
+class RulePreview(_Strict):
+    """A rule as it would be saved, with ``rule_id`` naming the rule it would replace."""
+
+    name: RuleName = "Preview"
+    conditions: Conditions
+    actions: RuleActions
+    enabled: StrictBool = True
+    position: Annotated[int, Field(ge=1, strict=True)] | None = None
+    rule_id: RowId | None = None
+
+
+class RuleOrder(_Strict):
+    ids: list[Annotated[int, Field(strict=True)]]
+
+
+class RuleItem(BaseModel):
+    id: int
+    name: str
+    position: int
+    enabled: bool
+    conditions: list[dict[str, Any]]
+    actions: dict[str, Any]
+    matched_count: int
+
+
+class RuleListResponse(BaseModel):
+    rules: list[RuleItem]
+
+
+class RuleApplyResult(BaseModel):
+    changed: int
+    skipped: int
+
+
+class RuleResponse(BaseModel):
+    rule: RuleItem
+    result: RuleApplyResult
+
+
+class RuleDeleteResponse(BaseModel):
+    changed: int
+
+
+class RuleRunResponse(BaseModel):
+    changed: int
+
+
+class PreviewChange(BaseModel):
+    """One field a previewed rule would change; tags are lists, a split's ``after`` is its parts."""
+
+    field: Literal["merchant", "category", "transaction_type", "notes", "tags", "reviewed", "split"]
+    before: str | bool | list[str] | None
+    after: str | bool | int | list[str] | None
+
+
+class PreviewSampleItem(TransactionItem):
+    outcome: Literal["changes", "unchanged", "skipped"]
+    changes: list[PreviewChange]
+
+
+class RulePreviewResponse(BaseModel):
+    matched: int
+    would_change: int
+    unchanged: int
+    skipped: int
+    sample: list[PreviewSampleItem]

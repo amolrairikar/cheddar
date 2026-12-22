@@ -1112,7 +1112,8 @@ def test_create_transaction(conn):
         "transaction_timestamp": "2026-12-19T00:00:00+00:00", "transaction_date": "2026-12-19",
         "category": "Dining", "transaction_type": "Expense", "notes": "With Sam",
         "reviewed": False, "manual": True, "deleted_at": None, "split_group_id": None,
-            "recurrence": None, "recurring_transaction_id": None, "tags": ["lunch", "team"]}
+            "recurrence": None, "recurring_transaction_id": None, "tags": ["lunch", "team"],
+            "pinned_fields": ["category", "notes", "tags"], "applied_rules": []}
     assert rows(conn, "SELECT source_email_id FROM transactions") == [(None,)]
 
 

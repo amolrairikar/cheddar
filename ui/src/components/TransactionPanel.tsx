@@ -1,14 +1,16 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { Check, Plus, RotateCcw, Split, Trash2, X } from 'lucide-react'
+import { Check, Plus, RotateCcw, Split, Trash2, WandSparkles, X } from 'lucide-react'
 import { CategoryPicker } from '@/components/CategoryPicker'
 import { TagEditor } from '@/components/TagEditor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDraft, validDate } from '@/components/panel-draft'
 import { Field } from '@/components/panel-fields'
+import { CreateRuleView } from '@/components/CreateRuleView'
 import { RecurrenceSection } from '@/components/RecurrenceSection'
 import { Textarea } from '@/components/ui/textarea'
 import { formatCents } from '@/lib/format'
+import { appliedParts, editedFields, fieldsText } from '@/lib/rules'
 import {
   MAX_SPLIT_PARTS,
   RESTORE_ORIGINAL,
@@ -107,6 +109,7 @@ export function EditPanel({
   onDelete,
   onSplit,
   onUnlinkOther,
+  onRuleCreated,
   loadPast,
   categories,
   tagSuggestions,
@@ -121,9 +124,12 @@ export function EditPanel({
   onSplit: (parts: SplitPartInput[]) => Promise<boolean>
   /** Unlink another transaction from this one's recurring transaction. */
   onUnlinkOther?: (id: number) => Promise<Transaction | null>
+  /** Called after a rule was made from this transaction, so the page can load the transactions again. */
+  onRuleCreated?: () => void
   loadPast?: (merchant: string, signal?: AbortSignal) => Promise<Transaction[]>
 }) {
   const [splitting, setSplitting] = useState(false)
+  const [makingRule, setMakingRule] = useState(false)
   const dir = direction(t)
   const merchant = useDraft(t.merchant)
   const amount = useDraft(amountInputText(t))
@@ -176,6 +182,21 @@ export function EditPanel({
     )
   }
 
+  if (makingRule) {
+    return (
+      <CreateRuleView
+        transaction={t}
+        categories={categories}
+        tagSuggestions={tagSuggestions}
+        onBack={() => setMakingRule(false)}
+        onClose={onClose}
+        onCreated={() => onRuleCreated?.()}
+      />
+    )
+  }
+
+  const edited = editedFields(t)
+
   return (
     <PanelShell
       title="Transaction details"
@@ -201,6 +222,22 @@ export function EditPanel({
         </>
       }
     >
+      {t.applied_rules.length > 0 && (
+        <div className="flex flex-col gap-1 rounded-lg bg-muted/60 p-3 text-sm">
+          {t.applied_rules.map((rule) => {
+            const { prefix, suffix } = appliedParts(rule)
+            return (
+              <p key={rule.id}>
+                {prefix}
+                <a href="#settings/rules" className="font-medium underline underline-offset-2">
+                  “{rule.name}”
+                </a>
+                {suffix}
+              </p>
+            )
+          })}
+        </div>
+      )}
       <Field label="Merchant" htmlFor="tx-merchant" error={merchant.error}>
         <Input
           id="tx-merchant"
@@ -303,6 +340,15 @@ export function EditPanel({
           </Button>
         )}
       </div>
+      {edited.length > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 p-3 text-sm">
+          <p>You changed {fieldsText(edited)} on this transaction.</p>
+          <Button size="sm" className="flex-none" onClick={() => setMakingRule(true)}>
+            <WandSparkles aria-hidden />
+            Create rule
+          </Button>
+        </div>
+      )}
       <Button variant="outline" onClick={() => setSplitting(true)}>
         <Split aria-hidden />
         Split transaction

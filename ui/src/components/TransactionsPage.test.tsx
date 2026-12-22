@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { TransactionsPage } from '@/components/TransactionsPage'
@@ -90,5 +90,39 @@ describe('opening on a tab by link', () => {
     mockApi([LIST[2]])
     renderPage()
     expect(await screen.findByText('Inbox zero')).toBeInTheDocument()
+  })
+})
+
+describe('creating a rule from the open transaction', () => {
+  it('loads the transactions again, so the rule\'s changes show', async () => {
+    window.location.hash = '#transactions?open=1'
+    let created = false
+    let fetches = 0
+    const edited = tx({ id: 1, merchant: 'Starbucks', original_merchant: 'STARBUCKS #1', category: 'Dining', pinned_fields: ['category'], transaction_date: '2026-12-19' })
+    const other = tx({ id: 2, merchant: 'STARBUCKS #2', category: null, transaction_date: '2026-12-18' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/rules/preview')) {
+          return new Response(JSON.stringify({ matched: 1, would_change: 1, unchanged: 0, skipped: 0, sample: [] }))
+        }
+        if (url.endsWith('/rules') && init?.method === 'POST') {
+          created = true
+          return new Response(JSON.stringify({ rule: { id: 1 }, result: { changed: 1, skipped: 0 } }))
+        }
+        if (url.includes('/categories')) return new Response(JSON.stringify({ categories: [] }))
+        fetches++
+        const list = created ? [edited, { ...other, category: 'Dining', merchant: 'Starbucks (rule)' }] : [edited, other]
+        return new Response(JSON.stringify({ transactions: list }))
+      }),
+    )
+    renderPage()
+    const { default: userEvent } = await import('@testing-library/user-event')
+    const user = userEvent.setup({ advanceTimers: () => {} })
+    await user.click(await screen.findByRole('button', { name: 'Create rule' }))
+    await user.click(within(screen.getByRole('region', { name: 'Create rule' })).getByRole('button', { name: 'Create rule' }))
+    expect(await screen.findByText('Starbucks (rule)')).toBeInTheDocument()
+    expect(fetches).toBe(2)
   })
 })

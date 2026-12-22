@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import calendar
+import json
 import sqlite3
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import cast
+from typing import Any, cast
 
 import recurrence
+import rules as engine
 from email_parser.parsing.models import PositionSummary, Transaction
 
 DB_PATH = "./cheddar.db"
@@ -34,16 +37,23 @@ _TRANSACTIONS_DEFINITION = """(
     reviewed_at TEXT,
     notes TEXT,
     transaction_date TEXT,
-    split_group_id TEXT
+    split_group_id TEXT,
+    pinned_fields TEXT
 )"""
 
 _TRANSACTION_COLUMNS = (
     "id", "source_email_id", "original_merchant", "original_amount", "original_account_name",
     "transaction_timestamp", "category", "transaction_type", "deleted_at", "merchant", "amount",
     "friendly_account_name", "reviewed_at", "notes", "transaction_date", "split_group_id",
+    "pinned_fields",
 )
 
 CATEGORY_GROUPS = ("Income", "Expenses")
+
+# The fields a rule can set and so the user can pin by editing them, in the order they are listed.
+PINNABLE_FIELDS = ("merchant", "category", "transaction_type", "notes", "tags", "reviewed")
+# Every field a rule can have set, in the order a transaction lists them.
+_EFFECT_FIELDS = (*PINNABLE_FIELDS, "split")
 
 # Also used to add the column to a database created before categories had groups, so every
 # category already in it lands in Expenses.
@@ -121,6 +131,27 @@ CREATE TABLE IF NOT EXISTS transaction_recurrence_members (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_recurring_membership
     ON transaction_recurrence_members (transaction_id) WHERE excluded = 0;
+
+-- Transaction rules. position is 1..N across all rules and 1 runs first; conditions and
+-- actions are canonical JSON.
+CREATE TABLE IF NOT EXISTS rules (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    conditions TEXT NOT NULL,
+    actions TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- Which rule set which field of a transaction. detail is the tag for a tags row, else ''.
+CREATE TABLE IF NOT EXISTS transaction_rule_effects (
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    field TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    rule_id INTEGER NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
+    PRIMARY KEY (transaction_id, field, detail)
+);
 """
 
 # (name, color, group)
@@ -208,10 +239,44 @@ def _upgrade(conn: sqlite3.Connection) -> None:
                    "reviewed_at", "notes", "transaction_date", "split_group_id"):
         if column not in columns:
             conn.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
+    if "pinned_fields" not in columns:
+        _add_pinned_fields(conn)
     _allow_missing_source_email(conn)
     category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
     if "category_group" not in category_columns:
         conn.execute(f"ALTER TABLE categories ADD COLUMN {_CATEGORY_GROUP_DEFINITION}")
+
+
+# Every value an older database holds in these was entered by the user, because parsed emails
+# never carry them, so seeding treats each as set by hand. Order is ``PINNABLE_FIELDS``.
+_SEED_PINS = (
+    ("merchant", "merchant IS NOT NULL"), ("category", "category IS NOT NULL"),
+    ("transaction_type", "transaction_type IS NOT NULL"), ("notes", "notes IS NOT NULL"),
+    ("tags", "EXISTS (SELECT 1 FROM transaction_tags WHERE transaction_id = transactions.id)"),
+    ("reviewed", "reviewed_at IS NOT NULL"))
+
+
+def _add_pinned_fields(conn: sqlite3.Connection) -> None:
+    """Add ``pinned_fields`` and, in the same step, pin what the user already edited.
+
+    Without the seeding the first rule run would overwrite edits made before rules existed.
+    One transaction, so a failure never leaves the column unseeded and it is never seeded twice.
+    """
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # Another connection may have added the column while this one waited for the lock.
+        if "pinned_fields" not in {row[1] for row in conn.execute("PRAGMA table_info(transactions)")}:
+            conn.execute("ALTER TABLE transactions ADD COLUMN pinned_fields TEXT")
+            joined = " || ".join(f"CASE WHEN {test} THEN '{field},' ELSE '' END"
+                                 for field, test in _SEED_PINS)
+            conn.execute(
+                f"UPDATE transactions SET pinned_fields = NULLIF(rtrim({joined}, ','), '')")
+        conn.execute("COMMIT")
+    except BaseException:
+        with suppress(sqlite3.OperationalError):
+            conn.execute("ROLLBACK")
+        raise
 
 
 def _source_email_required(conn: sqlite3.Connection) -> bool:
@@ -330,6 +395,7 @@ def save_transaction(conn: sqlite3.Connection, t: Transaction, source_email_id: 
     )
     if cursor.rowcount and cursor.lastrowid is not None:
         _relink(conn, [cursor.lastrowid])
+        apply_rules(conn, [cursor.lastrowid])
 
 
 def save_position_summary(conn: sqlite3.Connection, s: PositionSummary) -> None:
@@ -428,7 +494,8 @@ def resolve_category(conn: sqlite3.Connection, name: str) -> str:
 
 
 def update_transaction(
-    conn: sqlite3.Connection, transaction_id: int, changes: Mapping[str, object]
+    conn: sqlite3.Connection, transaction_id: int, changes: Mapping[str, object], *,
+    pin: bool = True,
 ) -> dict | None:
     """Apply ``changes`` to an active transaction and return it, or None if there is none.
 
@@ -451,6 +518,7 @@ def update_transaction(
         if active.fetchone() is None:
             return None
         _require_unlinkable(conn, transaction_id)
+    edited = _hand_edits(conn, transaction_id, changes, columns) if pin else []
     # With no column changes, a no-op assignment still tells whether the row is active.
     assignments = ", ".join(f"{name} = ?" for name in columns) or "id = id"
     cursor = conn.execute(
@@ -459,6 +527,8 @@ def update_transaction(
     )
     if not cursor.rowcount:
         return None
+    if edited:
+        _pin(conn, transaction_id, edited)
     if columns.keys() & {"merchant", "amount", "transaction_type"}:
         _relink(conn, [transaction_id])
     if "tags" in changes:
@@ -472,6 +542,48 @@ def update_transaction(
         unlink_recurring(conn, transaction_id)
     [item] = _select_transactions(conn, ["id = ?"], [transaction_id])
     return item
+
+
+def _parse_pins(text: str | None) -> list[str]:
+    return text.split(",") if text else []
+
+
+def _hand_edits(
+    conn: sqlite3.Connection, transaction_id: int, changes: Mapping[str, object],
+    columns: Mapping[str, object],
+) -> list[str]:
+    """The rule-settable fields that ``changes`` would change on an active transaction.
+
+    Setting a field to the value it has is not an edit. Nothing for an unknown or deleted id.
+    """
+    row = conn.execute(
+        "SELECT merchant, category, transaction_type, notes, reviewed_at IS NOT NULL"
+        " FROM transactions WHERE id = ? AND deleted_at IS NULL", (transaction_id,)).fetchone()
+    if row is None:
+        return []
+    current = dict(zip(("merchant", "category", "transaction_type", "notes"), row[:4], strict=True))
+    edited = [field for field in current if field in columns and columns[field] != current[field]]
+    if "tags" in changes:
+        tags = {tag for (tag,) in conn.execute(
+            "SELECT tag FROM transaction_tags WHERE transaction_id = ?", (transaction_id,))}
+        if tags != set(cast("Iterable[str]", changes["tags"])):
+            edited.append("tags")
+    if "reviewed" in changes and bool(changes["reviewed"]) != bool(row[4]):
+        edited.append("reviewed")
+    return edited
+
+
+def _pin(conn: sqlite3.Connection, transaction_id: int, fields: list[str]) -> None:
+    """Record ``fields`` as set by hand and forget which rules set them."""
+    (text,) = conn.execute(
+        "SELECT pinned_fields FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
+    pins = {*_parse_pins(text), *fields}
+    conn.execute(
+        "UPDATE transactions SET pinned_fields = ? WHERE id = ?",
+        (",".join(f for f in PINNABLE_FIELDS if f in pins), transaction_id))
+    conn.execute(
+        f"DELETE FROM transaction_rule_effects WHERE transaction_id = ?"
+        f" AND field IN ({', '.join('?' * len(fields))})", (transaction_id, *fields))
 
 
 def _replace_tags(conn: sqlite3.Connection, transaction_id: int, tags: Iterable[str]) -> None:
@@ -498,25 +610,33 @@ def create_transaction(
 
     It has no source email, needs review, and is timestamped midnight UTC on
     ``transaction_date``. ``UnknownCategoryError`` is raised when the category is not in the list.
+    The category, notes and tags, if given, are the user's own and so are pinned; rules then
+    apply to the rest.
     """
     if category is not None:
         category = resolve_category(conn, category)
+    tags = list(dict.fromkeys(tags))
+    pins = {*(["category"] if category is not None else []),
+            *(["notes"] if notes is not None else []), *(["tags"] if tags else [])}
     cursor = conn.execute(
         "INSERT INTO transactions (original_merchant, original_amount, original_account_name,"
-        " transaction_timestamp, category, transaction_type, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        " transaction_timestamp, category, transaction_type, notes, pinned_fields)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (merchant, amount, account, f"{transaction_date}T00:00:00+00:00", category,
-         transaction_type, notes),
+         transaction_type, notes, ",".join(f for f in PINNABLE_FIELDS if f in pins) or None),
     )
     transaction_id = cursor.lastrowid
     assert transaction_id is not None
     _replace_tags(conn, transaction_id, tags)
     _relink(conn, [transaction_id])
+    apply_rules(conn, [transaction_id])
     [item] = _select_transactions(conn, ["id = ?"], [transaction_id])
     return item
 
 
 def split_transaction(
-    conn: sqlite3.Connection, transaction_id: int, parts: Sequence[Mapping[str, object]]
+    conn: sqlite3.Connection, transaction_id: int, parts: Sequence[Mapping[str, object]], *,
+    pin: bool = True,
 ) -> list[dict] | None:
     """Split an active transaction into ``parts`` and return them in order, or None if none.
 
@@ -526,7 +646,9 @@ def split_transaction(
     transaction on the same account that needs review. All parts share a new split group.
     ``SplitAmountError`` is raised when the amounts do not add up to the transaction's amount,
     and ``UnknownCategoryError`` when a category is not in the list. Both are raised before
-    anything is changed; the caller commits, so a later failure rolls everything back.
+    anything is changed; the caller commits, so a later failure rolls everything back. With
+    ``pin`` (a user's split) the first part's fields count as set by hand; a rule's split
+    passes ``pin=False``.
     """
     row = conn.execute(
         f"SELECT {_AMOUNT}, original_account_name, friendly_account_name FROM transactions"
@@ -544,7 +666,7 @@ def split_transaction(
         "merchant": first["merchant"], "amount": first["amount"],
         "transaction_type": first["transaction_type"],
         "transaction_date": first["transaction_date"], "category": categories[0],
-        "notes": first.get("notes"), "tags": first.get("tags", ())})
+        "notes": first.get("notes"), "tags": first.get("tags", ())}, pin=pin)
     conn.execute("UPDATE transactions SET split_group_id = ? WHERE id = ?", (group, transaction_id))
     ids = [transaction_id]
     for part, category in zip(rest, categories[1:], strict=True):
@@ -578,6 +700,7 @@ def restore_transactions(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
             restored.append(transaction_id)
     if restored:
         _relink(conn)
+        apply_rules(conn, restored)
     return restored
 
 
@@ -642,6 +765,7 @@ def update_category(conn: sqlite3.Connection, name: str, changes: Mapping[str, o
         conn.execute("UPDATE categories SET name = ? WHERE name = ?", (new_name, current))
         conn.execute("UPDATE transactions SET category = ? WHERE casefold(category) = casefold(?)",
                      (new_name, current))
+        _rewrite_rule_categories(conn, current, new_name)
     return _category_item(conn, new_name)
 
 
@@ -652,9 +776,46 @@ def delete_category(conn: sqlite3.Connection, name: str) -> None:
     the caller's transaction to keep the two changes together.
     """
     current = resolve_category(conn, name)
+    conn.execute(
+        "DELETE FROM transaction_rule_effects WHERE field = 'category' AND transaction_id IN"
+        " (SELECT id FROM transactions WHERE casefold(category) = casefold(?))", (current,))
     conn.execute("UPDATE transactions SET category = NULL WHERE casefold(category) = casefold(?)",
                  (current,))
     conn.execute("DELETE FROM categories WHERE name = ?", (current,))
+    _rewrite_rule_categories(conn, current, None)
+
+
+def _rewrite_rule_categories(conn: sqlite3.Connection, old: str, new: str | None) -> None:
+    """Make every rule that names category ``old`` name ``new`` instead, or none if ``None``.
+
+    A deleted category drops a field action's category and empties a split part's. A rule that
+    is left with no field action at all is disabled but kept, so the user can fix it.
+    """
+    def names(category: object) -> bool:
+        return isinstance(category, str) and category.casefold() == old.casefold()
+
+    for rule_id, text, enabled in conn.execute("SELECT id, actions, enabled FROM rules").fetchall():
+        actions = json.loads(text)
+        if "fields" in actions:
+            if not names(actions["fields"].get("category")):
+                continue
+            if new is None:
+                del actions["fields"]["category"]
+                enabled = enabled and bool(actions["fields"])
+            else:
+                actions["fields"]["category"] = new
+        else:
+            hits = [part for part in actions["split"] if names(part.get("category"))]
+            for part in hits:
+                part["category"] = new
+            if not hits:
+                continue
+        conn.execute("UPDATE rules SET actions = ?, enabled = ? WHERE id = ?",
+                     (_rule_json(actions), int(enabled), rule_id))
+
+
+def _rule_json(value: object) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def list_transactions(
@@ -707,7 +868,7 @@ def _select_transactions(
         f"SELECT id, original_merchant, original_amount, {_MERCHANT}, {_AMOUNT},"
         " original_account_name, friendly_account_name, transaction_timestamp,"
         f" {_DATE}, category, transaction_type, notes, reviewed_at IS NOT NULL,"
-        f" source_email_id IS NULL, deleted_at, {_SPLIT_GROUP} FROM transactions"
+        f" source_email_id IS NULL, deleted_at, {_SPLIT_GROUP}, pinned_fields FROM transactions"
         f" WHERE {' AND '.join(conditions)} ORDER BY id",
         params,
     ).fetchall()
@@ -719,7 +880,16 @@ def _select_transactions(
     keys = ("id", "original_merchant", "original_amount", "merchant", "amount",
             "original_account_name", "friendly_account_name", "transaction_timestamp",
             "transaction_date", "category", "transaction_type", "notes", "reviewed", "manual",
-            "deleted_at", "split_group_id")
+            "deleted_at", "split_group_id", "pinned_fields")
+    applied: dict[int, dict[int, dict]] = {}
+    for transaction_id, rule_id, rule_name, name in conn.execute(
+        "SELECT e.transaction_id, r.id, r.name, e.field FROM transaction_rule_effects AS e"
+        " JOIN rules AS r ON r.id = e.rule_id ORDER BY r.position"
+    ):
+        entry = applied.setdefault(transaction_id, {}).setdefault(
+            rule_id, {"id": rule_id, "name": rule_name, "fields": []})
+        if name not in entry["fields"]:
+            entry["fields"].append(name)
     rules = _rule_items(conn)
     membership = {
         transaction_id: holder_id for transaction_id, holder_id in conn.execute(
@@ -733,6 +903,10 @@ def _select_transactions(
         item["manual"] = bool(item["manual"])
         item["recurrence"] = rules.get(item["id"])
         item["recurring_transaction_id"] = membership.get(item["id"])
+        item["pinned_fields"] = _parse_pins(cast("str | None", item["pinned_fields"]))
+        item["applied_rules"] = [
+            {**entry, "fields": sorted(entry["fields"], key=_EFFECT_FIELDS.index)}
+            for entry in applied.get(item["id"], {}).values()]
     return items
 
 
@@ -955,3 +1129,423 @@ def list_recurring(conn: sqlite3.Connection, month: date, today: date) -> dict:
         "summary": {**counts, "expected_out": format(totals["Expense"], "f"),
                     "expected_in": format(totals["Income"], "f")},
     }
+
+
+# ---- transaction rules ----
+
+@dataclass
+class ApplyResult:
+    """What applying rules did: transactions changed or created, and per rule how many matching
+    transactions a split rule left unsplit because they are reviewed or already split."""
+
+    changed: int = 0
+    skipped: dict[int, int] = field(default_factory=dict)
+    # The same transactions per rule, as ids, for a preview to say which were left unsplit.
+    skipped_ids: dict[int, set[int]] = field(default_factory=dict)
+
+
+def _load_rules(conn: sqlite3.Connection) -> list[engine.Rule]:
+    return [engine.Rule(rule_id, bool(enabled), json.loads(conditions), json.loads(actions))
+            for rule_id, enabled, conditions, actions in conn.execute(
+                "SELECT id, enabled, conditions, actions FROM rules ORDER BY position")]
+
+
+def _in(column: str, ids: Sequence[int] | None) -> tuple[str, list[int]]:
+    """An SQL condition restricting ``column`` to ``ids``, or none at all when ``ids`` is None."""
+    if ids is None:
+        return "1", []
+    return f"{column} IN ({', '.join('?' * len(ids))})", list(ids)
+
+
+def apply_rules(
+    conn: sqlite3.Connection, transaction_ids: Sequence[int] | None = None
+) -> ApplyResult:
+    """Make the rule-set state of active transactions match the rules, or of every one if None.
+
+    Rules overwrite fields the user changed by hand: a field a rule sets stops being listed in
+    ``pinned_fields``. For each transaction the fields rules set earlier are put back in memory,
+    the enabled rules are planned from the top, and only the differences are written, so
+    applying twice changes nothing. A transaction in a split group is skipped. A matching split
+    rule splits a transaction that is not reviewed, once, and nothing else applies to it. Runs inside the caller's transaction; a failure leaves it to roll back.
+    """
+    result = ApplyResult()
+    if transaction_ids is not None and not transaction_ids:
+        return result
+    ordered = _load_rules(conn)
+    where, params = _in("id", transaction_ids)
+    candidates = conn.execute(
+        "SELECT id, original_merchant, original_amount, original_account_name, merchant,"
+        f" {_AMOUNT}, {_DATE}, category, transaction_type, notes, reviewed_at IS NOT NULL,"
+        f" pinned_fields FROM transactions WHERE deleted_at IS NULL AND split_group_id IS NULL"
+        f" AND {where} ORDER BY id", params).fetchall()
+    where, params = _in("transaction_id", transaction_ids)
+    tags: dict[int, set[str]] = {}
+    for transaction_id, tag in conn.execute(
+        f"SELECT transaction_id, tag FROM transaction_tags WHERE {where}", params
+    ):
+        tags.setdefault(transaction_id, set()).add(tag)
+    effects: dict[int, set[tuple[str, str, int]]] = {}
+    for transaction_id, name, detail, rule_id in conn.execute(
+        "SELECT transaction_id, field, detail, rule_id FROM transaction_rule_effects"
+        f" WHERE {where}", params
+    ):
+        effects.setdefault(transaction_id, set()).add((name, detail, rule_id))
+    relink: list[int] = []
+    for (transaction_id, original_merchant, original_amount, account, merchant, amount, day,
+         category, transaction_type, notes, reviewed, pinned_text) in candidates:
+        stored = {"merchant": merchant, "category": category,
+                  "transaction_type": transaction_type, "notes": notes}
+        pins = set(_parse_pins(pinned_text))
+        old_tags = tags.get(transaction_id, set())
+        old_effects = effects.get(transaction_id, set())
+        # Put back what rules set earlier.
+        base, base_reviewed, base_tags = dict(stored), bool(reviewed), set(old_tags)
+        for name, detail, _ in old_effects:
+            if name == "tags":
+                base_tags.discard(detail)
+            elif name == "reviewed":
+                base_reviewed = False
+            else:
+                # A type effect remembers the type the transaction had, which a hand-made
+                # one has from the start; the others had none.
+                base[name] = (detail or None) if name == "transaction_type" else None
+        subject = engine.Subject(
+            original_merchant, account, Decimal(original_amount),
+            splittable=not base_reviewed, current_amount=Decimal(amount))
+        plan = engine.plan(ordered, subject)
+        for rule_id in plan.blocked:
+            result.skipped[rule_id] = result.skipped.get(rule_id, 0) + 1
+            result.skipped_ids.setdefault(rule_id, set()).add(transaction_id)
+        want, want_reviewed, want_tags = dict(base), base_reviewed, set(base_tags)
+        want_effects: set[tuple[str, str, int]] = set()
+        for name, (value, rule_id) in plan.values.items():
+            if name == "reviewed":
+                want_reviewed = True
+            else:
+                want[name] = value
+            remembered = base[name] if name == "transaction_type" else None
+            want_effects.add((name, remembered or "", rule_id))
+        for tag, rule_id in plan.tags.items():
+            want_tags.add(tag)
+            want_effects.add(("tags", tag, rule_id))
+        changes = {name: want[name] for name in stored if want[name] != stored[name]}
+        if want_reviewed != bool(reviewed):
+            changes["reviewed_at"] = datetime.now(UTC).isoformat() if want_reviewed else None
+        if changes:
+            conn.execute(
+                f"UPDATE transactions SET {', '.join(f'{name} = ?' for name in changes)}"
+                " WHERE id = ?", (*changes.values(), transaction_id))
+        if changes.keys() & {"merchant", "transaction_type"}:
+            relink.append(transaction_id)
+        if want_tags != old_tags:
+            conn.executemany("DELETE FROM transaction_tags WHERE transaction_id = ? AND tag = ?",
+                             [(transaction_id, tag) for tag in old_tags - want_tags])
+            conn.executemany("INSERT INTO transaction_tags (transaction_id, tag) VALUES (?, ?)",
+                             [(transaction_id, tag) for tag in sorted(want_tags - old_tags)])
+        taken = {name for name, _ in plan.values.items()} | ({"tags"} if plan.tags else set())
+        if pins & taken:
+            kept = [name for name in PINNABLE_FIELDS if name in pins - taken]
+            conn.execute("UPDATE transactions SET pinned_fields = ? WHERE id = ?",
+                         (",".join(kept) or None, transaction_id))
+        conn.executemany(
+            "DELETE FROM transaction_rule_effects"
+            " WHERE transaction_id = ? AND field = ? AND detail = ? AND rule_id = ?",
+            [(transaction_id, *effect) for effect in old_effects - want_effects])
+        conn.executemany(
+            "INSERT INTO transaction_rule_effects (transaction_id, field, detail, rule_id)"
+            " VALUES (?, ?, ?, ?)",
+            [(transaction_id, *effect) for effect in sorted(want_effects - old_effects)])
+        if plan.split is None:
+            result.changed += bool(changes) or want_tags != old_tags
+        else:
+            result.changed += _split_by_rule(
+                conn, transaction_id, plan.split, merchant=want["merchant"] or original_merchant,
+                transaction_type=want["transaction_type"], amount=amount, day=day)
+    _relink(conn, relink)
+    return result
+
+
+def _split_by_rule(
+    conn: sqlite3.Connection, transaction_id: int, split: engine.Split, *, merchant: str,
+    transaction_type: str | None, amount: str, day: str,
+) -> int:
+    """Split a transaction as ``split`` says, keeping its merchant, date and direction.
+
+    Returns the number of parts, all of which count as changed. Every part is recorded as set
+    by the rule.
+    """
+    amounts = engine.split_amounts(Decimal(amount), split.parts)
+    assert amounts is not None  # the plan only chose this rule because the amounts were valid
+    direction = recurrence.direction_of(transaction_type, amount)
+    parts = [{"merchant": merchant, "amount": format(part_amount, "f"),
+              "transaction_type": direction, "transaction_date": day,
+              "category": part.get("category")}
+             for part, part_amount in zip(split.parts, amounts, strict=True)]
+    items = split_transaction(conn, transaction_id, parts, pin=False)
+    assert items is not None
+    conn.executemany(
+        "INSERT INTO transaction_rule_effects (transaction_id, field, detail, rule_id)"
+        " VALUES (?, 'split', '', ?)", [(item["id"], split.rule_id) for item in items])
+    return len(items)
+
+
+def _matching_ids(conn: sqlite3.Connection) -> dict[int, list[int]]:
+    """For every rule, enabled or not, the ids of the active transactions its conditions match.
+
+    The parts a split created are not included, only the transaction that was split (the part
+    with the lowest id of its group).
+    """
+    ordered = _load_rules(conn)
+    found: dict[int, list[int]] = {rule.id: [] for rule in ordered}
+    for transaction_id, merchant, amount, account in conn.execute(
+        "SELECT id, original_merchant, original_amount, original_account_name FROM transactions"
+        " WHERE deleted_at IS NULL AND (split_group_id IS NULL OR id = (SELECT MIN(id)"
+        " FROM transactions AS s WHERE s.split_group_id = transactions.split_group_id))"
+        " ORDER BY id"
+    ):
+        subject = engine.Subject(merchant, account, Decimal(amount))
+        for rule in ordered:
+            if engine.matches(rule, subject):
+                found[rule.id].append(transaction_id)
+    return found
+
+
+def matched_counts(conn: sqlite3.Connection) -> dict[int, int]:
+    """For every rule, how many active transactions its conditions match."""
+    return {rule_id: len(ids) for rule_id, ids in _matching_ids(conn).items()}
+
+
+class UnknownRuleError(LookupError):
+    """There is no rule with that id."""
+
+
+class RuleRequestError(ValueError):
+    """The request names something that does not exist or cannot be done to the rules."""
+
+
+def list_rules(conn: sqlite3.Connection) -> list[dict]:
+    """Every rule in run order, with how many active transactions its conditions match."""
+    counts = matched_counts(conn)
+    return [
+        {"id": rule_id, "name": name, "position": position, "enabled": bool(enabled),
+         "conditions": json.loads(conditions), "actions": json.loads(actions),
+         "matched_count": counts[rule_id]}
+        for rule_id, name, position, enabled, conditions, actions in conn.execute(
+            "SELECT id, name, position, enabled, conditions, actions FROM rules"
+            " ORDER BY position")]
+
+
+def _canonical_actions(conn: sqlite3.Connection, actions: Mapping[str, Any]) -> dict[str, Any]:
+    """``actions`` with every category in the category list's own spelling.
+
+    ``UnknownCategoryError`` if one is not in the list.
+    """
+    if "fields" in actions:
+        fields = dict(actions["fields"])
+        if "category" in fields:
+            fields["category"] = resolve_category(conn, fields["category"])
+        return {"fields": fields}
+    return {"split": [
+        {**part, "category": None if part.get("category") is None
+         else resolve_category(conn, part["category"])} for part in actions["split"]]}
+
+
+def _rule_response(conn: sqlite3.Connection, rule_id: int, result: ApplyResult) -> dict:
+    [rule] = [item for item in list_rules(conn) if item["id"] == rule_id]
+    return {"rule": rule,
+            "result": {"changed": result.changed, "skipped": result.skipped.get(rule_id, 0)}}
+
+
+def create_rule(
+    conn: sqlite3.Connection, *, name: str, conditions: list[dict[str, Any]],
+    actions: Mapping[str, Any], enabled: bool = True, position: int | None = None,
+) -> dict:
+    """Store a rule, by default last, apply the rules and return ``{"rule", "result"}``.
+
+    ``result`` has ``changed`` and ``skipped``, how many transactions the rules changed or
+    created and how many matching transactions a split rule left unsplit.
+    ``UnknownCategoryError`` for a category not in the list; ``RuleRequestError`` for a
+    position past the end. All of it happens in the caller's transaction.
+    """
+    actions = _canonical_actions(conn, actions)
+    (count,) = conn.execute("SELECT COUNT(*) FROM rules").fetchone()
+    if position is None:
+        position = count + 1
+    elif position > count + 1:
+        raise RuleRequestError(f"position must be between 1 and {count + 1}")
+    conn.execute("UPDATE rules SET position = position + 1 WHERE position >= ?", (position,))
+    cursor = conn.execute(
+        "INSERT INTO rules (name, position, enabled, conditions, actions, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (name, position, int(enabled), _rule_json(conditions), _rule_json(actions),
+         datetime.now(UTC).isoformat()))
+    rule_id = cursor.lastrowid
+    assert rule_id is not None
+    return _rule_response(conn, rule_id, apply_rules(conn))
+
+
+def update_rule(
+    conn: sqlite3.Connection, rule_id: int, changes: Mapping[str, Any]
+) -> dict:
+    """Change a rule's ``name``, ``enabled``, ``conditions`` and/or ``actions``, apply the rules
+    and return ``{"rule", "result"}`` as ``create_rule`` does.
+
+    ``UnknownRuleError`` if there is no such rule, ``UnknownCategoryError`` for a category that
+    is not in the list; nothing is changed in either case.
+    """
+    if conn.execute("SELECT 1 FROM rules WHERE id = ?", (rule_id,)).fetchone() is None:
+        raise UnknownRuleError(rule_id)
+    values: dict[str, Any] = dict(changes)
+    if "actions" in values:
+        values["actions"] = _rule_json(_canonical_actions(conn, values["actions"]))
+    if "conditions" in values:
+        values["conditions"] = _rule_json(values["conditions"])
+    if "enabled" in values:
+        values["enabled"] = int(values["enabled"])
+    if values:
+        conn.execute(
+            f"UPDATE rules SET {', '.join(f'{name} = ?' for name in values)} WHERE id = ?",
+            (*values.values(), rule_id))
+    return _rule_response(conn, rule_id, apply_rules(conn))
+
+
+def delete_rule(conn: sqlite3.Connection, rule_id: int, *, keep_changes: bool = False) -> int:
+    """Delete a rule and return how many transactions the rules then changed.
+
+    By default what the rule set is reverted (and later rules take its place). With
+    ``keep_changes`` the values stay and are pinned, as if the user had set them (a later rule
+    that sets the same field can still overwrite them). Transactions
+    the rule split stay split. ``UnknownRuleError`` if there is no such rule.
+    """
+    row = conn.execute("SELECT position FROM rules WHERE id = ?", (rule_id,)).fetchone()
+    if row is None:
+        raise UnknownRuleError(rule_id)
+    changed = 0
+    if keep_changes:
+        by_transaction: dict[int, list[str]] = {}
+        for transaction_id, name in conn.execute(
+            "SELECT transaction_id, field FROM transaction_rule_effects"
+            " WHERE rule_id = ? AND field != 'split'", (rule_id,)).fetchall():
+            by_transaction.setdefault(transaction_id, []).append(name)
+        for transaction_id, names in by_transaction.items():
+            _pin(conn, transaction_id, sorted(set(names)))
+    else:
+        # Disabled, the rule's effects are reverted by the run; they go with the rule after.
+        conn.execute("UPDATE rules SET enabled = 0 WHERE id = ?", (rule_id,))
+        changed = apply_rules(conn).changed
+    conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+    conn.execute("UPDATE rules SET position = position - 1 WHERE position > ?", (row[0],))
+    return changed + apply_rules(conn).changed
+
+
+def reorder_rules(conn: sqlite3.Connection, ids: Sequence[int]) -> list[dict]:
+    """Put the rules in the order ``ids``, which must list every rule once, and apply them.
+
+    ``RuleRequestError`` otherwise.
+    """
+    existing = {rule_id for (rule_id,) in conn.execute("SELECT id FROM rules")}
+    if len(ids) != len(existing) or set(ids) != existing:
+        raise RuleRequestError("ids must list every rule exactly once")
+    conn.executemany("UPDATE rules SET position = ? WHERE id = ?",
+                     [(position, rule_id) for position, rule_id in enumerate(ids, 1)])
+    apply_rules(conn)
+    return list_rules(conn)
+
+
+def _preview_state(conn: sqlite3.Connection) -> dict[int, dict]:
+    """What a preview compares: the fields a rule can change, for each active unsplit transaction."""
+    state = {
+        transaction_id: {"merchant": merchant, "category": category,
+                         "transaction_type": transaction_type, "notes": notes,
+                         "reviewed": bool(reviewed), "tags": []}
+        for transaction_id, merchant, category, transaction_type, notes, reviewed in conn.execute(
+            f"SELECT id, {_MERCHANT}, category, transaction_type, notes, reviewed_at IS NOT NULL"
+            " FROM transactions WHERE deleted_at IS NULL AND split_group_id IS NULL")}
+    tags: dict[int, list[str]] = {}
+    for transaction_id, tag in conn.execute(
+        "SELECT transaction_id, tag FROM transaction_tags ORDER BY tag"
+    ):
+        tags.setdefault(transaction_id, []).append(tag)
+    for transaction_id, fields in state.items():
+        fields["tags"] = tags.get(transaction_id, [])
+    return state
+
+
+_PREVIEW_SAMPLE = 5
+_OUTCOME_ORDER = {"changes": 0, "unchanged": 1, "skipped": 2}
+
+
+def preview_rule(
+    conn: sqlite3.Connection, *, name: str, conditions: list[dict[str, Any]],
+    actions: Mapping[str, Any], enabled: bool = True, position: int | None = None,
+    rule_id: int | None = None,
+) -> dict:
+    """What saving a rule would do, without saving anything.
+
+    The rule is saved and applied exactly as ``create_rule`` (or, with ``rule_id``,
+    ``update_rule``) would, the result is compared with the state before, and everything is
+    rolled back. The connection must not have uncommitted changes. Errors are those of the real
+    operations; an unknown ``rule_id`` is a ``RuleRequestError`` here.
+
+    Every matching transaction is ``changes``, ``unchanged`` or ``skipped`` (a split rule left
+    it unsplit), and ``would_change``, ``unchanged`` and ``skipped`` add up to ``matched``. The
+    sample lists up to five, changes first, newest first, each with what changed. For an edit
+    the comparison is with the state the stored rule leaves.
+    """
+    try:
+        before = _preview_state(conn)
+        if rule_id is None:
+            saved = create_rule(
+                conn, name=name, conditions=conditions, actions=actions, enabled=enabled,
+                position=position)
+        else:
+            try:
+                saved = update_rule(conn, rule_id, {
+                    "name": name, "conditions": conditions, "actions": actions,
+                    "enabled": enabled})
+            except UnknownRuleError as exc:
+                raise RuleRequestError("rule_id is not a rule") from exc
+        saved_id = saved["rule"]["id"]
+        matching = _matching_ids(conn)[saved_id]
+        # Applying again changes nothing and says which transactions the rule left unsplit.
+        skipped_ids = apply_rules(conn).skipped_ids.get(saved_id, set())
+        after = _preview_state(conn)
+        outcomes: dict[int, tuple[str, list[dict]]] = {}
+        for transaction_id in matching:
+            if transaction_id in skipped_ids:
+                outcomes[transaction_id] = ("skipped", [])
+                continue
+            changes = _preview_changes(conn, transaction_id, before.get(transaction_id),
+                                       after.get(transaction_id))
+            outcomes[transaction_id] = ("changes" if changes else "unchanged", changes)
+        dates = dict(conn.execute(f"SELECT id, {_DATE} FROM transactions WHERE deleted_at IS NULL"))
+        ranked = sorted(matching, key=lambda t: (dates.get(t, ""), t), reverse=True)
+        ranked.sort(key=lambda t: _OUTCOME_ORDER[outcomes[t][0]])
+        top = ranked[:_PREVIEW_SAMPLE]
+        items = {item["id"]: item for item in _select_transactions(
+            conn, [f"id IN ({', '.join('?' * len(top))})"], top)} if top else {}
+        sample = [{**items[t], "outcome": outcomes[t][0], "changes": outcomes[t][1]}
+                  for t in top]
+        counts = [sum(1 for o, _ in outcomes.values() if o == kind) for kind in _OUTCOME_ORDER]
+        return {"matched": len(matching), "would_change": counts[0], "unchanged": counts[1],
+                "skipped": counts[2], "sample": sample}
+    finally:
+        conn.rollback()
+
+
+def _preview_changes(
+    conn: sqlite3.Connection, transaction_id: int, before: dict | None, after: dict | None,
+) -> list[dict]:
+    """The fields that differ for one transaction, or its split into parts."""
+    if before is None:
+        return []  # already split before the rule: nothing here for it to change
+    if after is None:
+        (parts,) = conn.execute(
+            "SELECT COUNT(*) FROM transactions WHERE deleted_at IS NULL AND split_group_id ="
+            " (SELECT split_group_id FROM transactions WHERE id = ?)", (transaction_id,)
+        ).fetchone()
+        return [{"field": "split", "before": None, "after": parts}]
+    return [{"field": name, "before": before[name], "after": after[name]}
+            for name in ("merchant", "category", "transaction_type", "notes", "tags", "reviewed")
+            if before[name] != after[name]]
+
