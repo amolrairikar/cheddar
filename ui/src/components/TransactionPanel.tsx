@@ -22,6 +22,8 @@ import {
   centsToText,
   direction,
   formatSigned,
+  isMoneyIn,
+  isRefund,
   isEdited,
   parseAmount,
   storedAmount,
@@ -149,7 +151,7 @@ export function EditPanel({
     const parsed = parseAmount(amount.text)
     if (parsed === null) return amount.setError('Enter an amount, such as 12.50')
     if (Number(parsed) !== Math.abs(Number(t.amount))) {
-      void onPatch({ amount: storedAmount(parsed, dir) }).then((ok) => !ok && amount.setText(amountInputText(t)))
+      void onPatch({ amount: storedAmount(parsed, dir, isRefund(t)) }).then((ok) => !ok && amount.setText(amountInputText(t)))
     }
   }
   const commitDate = () => {
@@ -205,7 +207,7 @@ export function EditPanel({
         <>
           <h2 className="truncate text-lg font-semibold">{t.merchant}</h2>
           <div className="flex items-center gap-2 text-sm">
-            <span className={cn('font-medium tabular-nums', dir === 'income' ? 'text-gain' : 'text-loss')}>{formatSigned(t)}</span>
+            <span className={cn('font-medium tabular-nums', isMoneyIn(t) ? 'text-gain' : 'text-loss')}>{formatSigned(t)}</span>
             <span className="text-muted-foreground">·</span>
             <span className="inline-flex items-center gap-1">
               {t.reviewed ? (
@@ -377,8 +379,8 @@ interface PartState {
   notes: string
 }
 
-const partSign = (type: Direction) => (type === 'income' ? 1 : -1)
-const partCents = (p: PartState) => partSign(p.type) * (amountToCents(p.amount) ?? 0)
+/** Expense parts of a refund are positive like the refund itself; otherwise they are negative. */
+const partSign = (type: Direction, refund: boolean) => (type === 'income' || refund ? 1 : -1)
 
 function partErrors(p: PartState) {
   const cents = amountToCents(p.amount)
@@ -406,6 +408,8 @@ function SplitView({
 }) {
   const dir = direction(t)
   const total = signedCents(t)
+  const refund = isRefund(t)
+  const partCents = (p: PartState) => partSign(p.type, refund) * (amountToCents(p.amount) ?? 0)
   const nextKey = useRef(2)
   const [busy, setBusy] = useState(false)
   const [parts, setParts] = useState<PartState[]>(() =>
@@ -451,7 +455,7 @@ function SplitView({
   /** The amount this part would have if it took the unassigned remainder, or null if not > 0. */
   const withRemainder = (p: PartState) => {
     if (state !== 'left') return null
-    const cents = (partCents(p) + remainder) * partSign(p.type)
+    const cents = (partCents(p) + remainder) * partSign(p.type, refund)
     return cents > 0 ? centsToText(cents) : null
   }
 
@@ -461,7 +465,7 @@ function SplitView({
     await onSplit(
       parts.map((p) => ({
         merchant: p.merchant.trim(),
-        amount: storedAmount(parseAmount(p.amount) ?? '0', p.type),
+        amount: storedAmount(parseAmount(p.amount) ?? '0', p.type, refund),
         transaction_type: p.type === 'income' ? 'Income' : 'Expense',
         transaction_date: p.date,
         category: p.category,

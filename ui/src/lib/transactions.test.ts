@@ -599,3 +599,24 @@ describe('splitting', () => {
     expect(allocation(5000, [6000])).toEqual({ remainder: -1000, state: 'over' })
   })
 })
+
+describe('refunds (a positive expense)', () => {
+  const refund = tx({ amount: '50.00', transaction_type: 'Expense' })
+  const purchase = tx({ amount: '-120.00', transaction_type: 'Expense' })
+
+  it('counts as money in, keeping its sign', () => {
+    expect(formatSigned(refund)).toBe('+$50.00')
+    expect(signedValue(refund)).toBe(50)
+    expect(formatSigned(purchase)).toBe('−$120.00')
+    expect(formatSigned(tx({ amount: '-50.00', transaction_type: 'Income' }))).toBe('+$50.00')
+  })
+
+  it('sorts by amount and nets in its day as money in', () => {
+    expect(sortTransactions([refund, purchase], { key: 'amount', dir: 'asc' })).toEqual([purchase, refund])
+    expect(groupByDay([purchase, refund])[0].net).toBe(-70)
+  })
+
+  it('stores a refund positive', () => {
+    expect(storedAmount('45.00', 'expense', true)).toBe('45.00')
+  })
+})

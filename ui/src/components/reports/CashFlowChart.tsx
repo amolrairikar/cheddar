@@ -44,7 +44,7 @@ export function CashFlowChart({ months }: { months: FlowMonth[] }) {
     expense: m.expense === 0 ? 0 : -m.expense / 100,
     net: m.net / 100,
   }))
-  const axis = niceAxis(Math.min(...rows.map((r) => r.expense)), Math.max(...rows.map((r) => r.income)), 5)
+  const axis = niceAxis(Math.min(...rows.map((r) => r.expense)), Math.max(...rows.map((r) => r.income + Math.max(r.expense, 0))), 5)
 
   return (
     <section aria-label="Cash flow by month" className="flex flex-col gap-3 rounded-2xl border bg-card p-5">

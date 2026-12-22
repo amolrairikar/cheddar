@@ -7,9 +7,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { formatCents } from '@/lib/format'
 import {
   accountName,
-  direction,
   formatDay,
   formatSigned,
+  isMoneyIn,
   merchantEdited,
   type Category,
   type DayGroup,
@@ -86,7 +86,6 @@ export function TransactionsTable({
   onSelectPage: (selected: boolean) => void
 }) {
   const renderRow = (t: Transaction) => {
-    const dir = direction(t)
     const active = t.id === activeId
     const selected = selection.has(t.id)
     return (
@@ -156,7 +155,7 @@ export function TransactionsTable({
             {t.tags.length > 2 && <span className="text-xs text-muted-foreground">+{t.tags.length - 2}</span>}
           </div>
         </TableCell>
-        <TableCell className={cn('text-right font-medium tabular-nums', dir === 'income' ? 'text-gain' : 'text-loss')}>
+        <TableCell className={cn('text-right font-medium tabular-nums', isMoneyIn(t) ? 'text-gain' : 'text-loss')}>
           {formatSigned(t)}
         </TableCell>
       </TableRow>

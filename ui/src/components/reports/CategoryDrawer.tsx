@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { UNCATEGORIZED_LABEL, niceAxis, shortMonth } from '@/lib/dashboard'
 import { formatCents } from '@/lib/format'
 import { categoryColor, categoryDetail, monthAndYear } from '@/lib/reports'
-import { accountName, formatDay, formatSigned, type Category, type Direction, type Transaction } from '@/lib/transactions'
+import { accountName, formatDay, formatSigned, isMoneyIn, type Category, type Direction, type Transaction } from '@/lib/transactions'
 import { cn } from '@/lib/utils'
 
 interface Row {
@@ -45,7 +45,7 @@ export function CategoryDrawer({
   const name = category ?? UNCATEGORIZED_LABEL
   const color = categoryColor(category, categories)
   const rows: Row[] = detail.months.map((m) => ({ month: m.month, amount: m.cents / 100 }))
-  const axis = niceAxis(0, Math.max(...rows.map((r) => r.amount)))
+  const axis = niceAxis(Math.min(...rows.map((r) => r.amount)), Math.max(...rows.map((r) => r.amount)))
   const average = detail.averageMonth / 100
   const money = (cents: number) => formatCents(cents / 100)
   const metrics = [
@@ -122,7 +122,7 @@ export function CategoryDrawer({
                       {formatDay(t.transaction_date)} · {accountName(t)}
                     </span>
                   </span>
-                  <span className={cn('text-sm font-medium', direction === 'income' ? 'text-gain' : 'text-loss')}>
+                  <span className={cn('text-sm font-medium', isMoneyIn(t) ? 'text-gain' : 'text-loss')}>
                     {formatSigned(t)}
                   </span>
                   <ChevronRight aria-hidden className="size-4 text-muted-foreground" />

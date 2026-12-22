@@ -7,6 +7,9 @@ import { formatDollars } from '@/lib/format'
 
 const signed = (v: number) => `${v < 0 ? '-' : '+'}${formatDollars(Math.abs(v))}`
 
+/** A day's net expenses with their effect on cash: "-$90", or "+$50" when refunds exceed purchases. */
+const spent = (v: number) => (v ? signed(-v) : formatDollars(0))
+
 interface Row extends CashFlowDay {
   /** The floating bar: from the lower to the higher of the running totals. */
   range: [number, number]
@@ -29,7 +32,7 @@ export function CashFlowTip({
       lines={[
         { text: `${month} ${row.day}`, bold: true },
         { text: `Income ${row.income ? '+' : ''}${formatDollars(row.income)}`, muted: true },
-        { text: `Expenses ${row.expenses ? '-' : ''}${formatDollars(row.expenses)}`, muted: true },
+        { text: `Expenses ${spent(row.expenses)}`, muted: true },
         { text: `Cumulative ${signed(row.to)}`, bold: true },
       ]}
     />
@@ -93,7 +96,7 @@ export function CashFlowCard({ days, month }: { days: CashFlowDay[]; month: stri
         rows={rows.map((d) => [
           `${mon} ${d.day}`,
           formatDollars(d.income),
-          formatDollars(d.expenses),
+          d.expenses < 0 ? spent(d.expenses) : formatDollars(d.expenses),
           d.up ? 'Up' : 'Down',
           signed(d.to),
         ])}

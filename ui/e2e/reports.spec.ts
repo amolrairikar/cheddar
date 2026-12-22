@@ -47,7 +47,7 @@ test.describe('Reports', () => {
   test.describe('window width', () => {
     test.use({ viewport: { width: 2400, height: 1000 } })
 
-    test('the treemap grows past the other pages’ width, up to 760px tall', async ({ page, reports }) => {
+    test('the treemap grows with a wide window, up to 760px tall', async ({ page, reports }) => {
       await reports.goto()
       const chart = page.getByRole('region', { name: 'Spending by category' }).locator('.recharts-surface')
       await expect.poll(async () => (await chart.boundingBox())?.width).toBeGreaterThan(1900)

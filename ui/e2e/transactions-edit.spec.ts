@@ -342,3 +342,24 @@ test.describe('undo and save failures', () => {
     expect((await apiTransaction(TX.groceries)).reviewed).toBe(false)
   })
 })
+
+test.describe('reimbursements', () => {
+  test('an income marked as an expense stays positive and lowers the month’s spend', async ({ page, transactions, dashboard }) => {
+    const spent = async () => {
+      await dashboard.goto()
+      const text = await dashboard.card('Monthly spending').getByText(/^\$[\d,]+$/).first().innerText()
+      return Number(text.replace(/[$,]/g, ''))
+    }
+    const before = await spent()
+
+    await transactions.goto()
+    await transactions.openRow('Cash Deposit')
+    await transactions.panel.getByRole('button', { name: 'Expense', exact: true }).click()
+    await expect(transactions.row('Cash Deposit')).toContainText('+$60.00')
+    await page.reload()
+    await expect(transactions.row('Cash Deposit')).toContainText('+$60.00')
+
+    // Both figures are rounded to whole dollars.
+    expect(Math.abs((await spent()) - (before - 60))).toBeLessThanOrEqual(1)
+  })
+})

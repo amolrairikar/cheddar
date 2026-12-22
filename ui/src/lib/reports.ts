@@ -4,7 +4,7 @@
  */
 import { UNCATEGORIZED_LABEL, shortMonth } from './dashboard'
 import { shiftMonth } from './recurring'
-import { direction, magnitude, type Category, type Direction, type Transaction } from './transactions'
+import { direction, isRefund, netCents, type Category, type Direction, type Transaction } from './transactions'
 
 export const NEUTRAL_COLOR = '#8a7d63'
 export const SAVED_COLOR = '#f4b400'
@@ -30,8 +30,7 @@ export function periodStart(today: string, period: Period): string | null {
   return `${year}-${String(first).padStart(2, '0')}-01`
 }
 
-const cents = (t: Transaction) => Math.round(magnitude(t) * 100)
-const sum = (list: Transaction[]) => list.reduce((total, t) => total + cents(t), 0)
+const sum = (list: Transaction[]) => list.reduce((total, t) => total + netCents(t), 0)
 
 /** The transactions of one direction that count, dated `from` (null for any date) through `today`. */
 function counted(list: Transaction[], dir: Direction, today: string, from: string | null = null): Transaction[] {
@@ -54,13 +53,17 @@ export interface CategoryTotal {
   share: number
 }
 
-/** Totals per category, largest first (ties by name). */
-function byCategory(list: Transaction[], categories: Category[]): CategoryTotal[] {
+function netByCategory(list: Transaction[]): Map<string | null, number> {
   const sums = new Map<string | null, number>()
-  for (const t of list) sums.set(t.category, (sums.get(t.category) ?? 0) + cents(t))
-  const total = sum(list)
-  return [...sums]
-    .filter(([, value]) => value > 0)
+  for (const t of list) sums.set(t.category, (sums.get(t.category) ?? 0) + netCents(t))
+  return sums
+}
+
+/** Positive net totals per category, largest first (ties by name), with shares of their sum. */
+function byCategory(list: Transaction[], categories: Category[]): CategoryTotal[] {
+  const positive = [...netByCategory(list)].filter(([, value]) => value > 0)
+  const total = positive.reduce((all, [, value]) => all + value, 0)
+  return positive
     .map(([category, value]) => ({
       category,
       name: category ?? UNCATEGORIZED_LABEL,
@@ -128,12 +131,13 @@ export function categoryDetail(
     cents: sum(mine.filter((t) => t.transaction_date.startsWith(month))),
   }))
   const total = sum(mine)
+  const purchases = mine.filter((t) => !isRefund(t))
   return {
     months,
     averageMonth: Math.round(months.reduce((all, m) => all + m.cents, 0) / months.length),
     count: mine.length,
-    largest: mine.reduce((max, t) => Math.max(max, cents(t)), 0),
-    averageTransaction: mine.length ? Math.round(total / mine.length) : 0,
+    largest: purchases.reduce((max, t) => Math.max(max, netCents(t)), 0),
+    averageTransaction: purchases.length ? Math.round(sum(purchases) / purchases.length) : 0,
     total,
     recent: [...mine]
       .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date) || b.id - a.id)
@@ -192,18 +196,23 @@ export function sankeyData(
   const from = `${lastMonths(today, count)[0]}-01`
   const incomeList = counted(list, 'income', today, from)
   const expenseList = counted(list, 'expense', today, from)
-  const income = sum(incomeList)
-  const expense = sum(expenseList)
-  const total = Math.max(income, expense)
-  if (total === 0) return null
-
   const sources = byCategory(incomeList, categories)
   const targets = byCategory(expenseList, categories)
-  if (expense > income) {
-    sources.push({ category: null, name: 'From savings', cents: expense - income, color: FROM_SAVINGS_COLOR, share: 0 })
+  for (const [category, net] of netByCategory(expenseList)) {
+    if (net >= 0) continue
+    const name = category ?? UNCATEGORIZED_LABEL
+    sources.push({ category, name, cents: -net, color: categoryColor(category, categories), share: 0 })
   }
-  if (income > expense) {
-    targets.push({ category: null, name: 'Saved', cents: income - expense, color: SAVED_COLOR, share: 0 })
+  // What flows into and out of the hub, before savings balance the two.
+  const inflow = sources.reduce((all, c) => all + c.cents, 0)
+  const outflow = targets.reduce((all, c) => all + c.cents, 0)
+  const total = Math.max(inflow, outflow)
+  if (total === 0) return null
+  if (outflow > inflow) {
+    sources.push({ category: null, name: 'From savings', cents: outflow - inflow, color: FROM_SAVINGS_COLOR, share: 0 })
+  }
+  if (inflow > outflow) {
+    targets.push({ category: null, name: 'Saved', cents: inflow - outflow, color: SAVED_COLOR, share: 0 })
   }
 
   const node = (role: FlowNode['role']) => (c: CategoryTotal): FlowNode => ({
@@ -215,7 +224,7 @@ export function sankeyData(
   const hub = sources.length
   const nodes: FlowNode[] = [
     ...sources.map(node('source')),
-    { name: 'Income', cents: income, color: HUB_COLOR, role: 'hub' },
+    { name: 'Income', cents: inflow, color: HUB_COLOR, role: 'hub' },
     ...targets.map(node('target')),
   ]
   const link = (source: number, target: number, c: CategoryTotal): FlowLink => ({
