@@ -13,6 +13,7 @@ from imap_fakes import FakeIMAP
 from logging_config import _HealthAccessFilter
 from test_main import (  # noqa: F401
     PASSWORD,
+    SECRET_KEY,
     database,
     no_live_imap,
 )
@@ -59,7 +60,11 @@ def test_refresh_progress_logged(client, logs):
 
 def test_refresh_db_failure_logs_cause_and_keeps_response(client, logs, monkeypatch):
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
-    broken_db(monkeypatch)
+
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("attempt to write a readonly database")
+
+    monkeypatch.setattr(db, "save_transaction", boom)
     response = client.post("/refresh")
     assert response.status_code == 500
     assert response.json() == {"detail": "could not save results to the database"}
@@ -69,11 +74,11 @@ def test_refresh_db_failure_logs_cause_and_keeps_response(client, logs, monkeypa
 
 
 def test_refresh_loader_errors_logged(client, logs, monkeypatch):
-    monkeypatch.delenv("CHEDDAR_IMAP_PASSWORD")
+    monkeypatch.delenv("CHEDDAR_SECRET_KEY")
     assert client.post("/refresh").status_code == 500
     assert any(r.exc_info for r in records(logs, logging.ERROR))
     logs.clear()
-    monkeypatch.setenv("CHEDDAR_IMAP_PASSWORD", PASSWORD)
+    monkeypatch.setenv("CHEDDAR_SECRET_KEY", SECRET_KEY)
     monkeypatch.setattr(FakeIMAP, "uid", lambda self, command, *args: ("NO", []))
     assert client.post("/refresh").status_code == 502
     assert any(r.exc_info for r in records(logs, logging.ERROR))

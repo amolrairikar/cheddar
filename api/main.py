@@ -6,23 +6,25 @@ import sqlite3
 import threading
 from contextlib import closing
 
+import crypto
 import db
+import mail
 from email_parser.loading import (
     ImapConfig,
     ImapLoader,
-    LoaderConfigError,
     LoaderError,
     LoadResult,
     load_and_parse,
 )
 from email_parser.parsing import PositionSummary
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from logging_config import configure_logging, get_logger
-from routers import categories, positions, recurring, rules, transactions
+from routers import categories, positions, recurring, rules, transactions, users
 from schemas import HealthResponse, RefreshResponse
 
 configure_logging()
@@ -42,6 +44,7 @@ app.include_router(recurring.router)
 app.include_router(categories.router)
 app.include_router(rules.router)
 app.include_router(positions.router)
+app.include_router(users.router)
 
 _refresh_lock = threading.Lock()
 
@@ -52,8 +55,13 @@ async def validation_error(request: Request, exc: RequestValidationError) -> Res
 
     JSON can carry an unpaired surrogate such as "\\ud800", and echoing it would
     fail with a 500.
+
+    Errors on the user endpoints never repeat the input, which can hold the password.
     """
     try:
+        if request.url.path.rstrip("/") == "/user":
+            errors = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+            return JSONResponse({"detail": jsonable_encoder(errors)}, status_code=422)
         return await request_validation_exception_handler(request, exc)
     except UnicodeEncodeError:
         return JSONResponse({"detail": "text must be valid Unicode"}, status_code=422)
@@ -74,6 +82,21 @@ def _persist(loaded: LoadResult) -> None:
             status_code=500, detail="could not save results to the database") from exc
 
 
+def _mail_config() -> ImapConfig:
+    """The user's mail settings; 409 until there is a user."""
+    try:
+        with closing(db.connect(db.DB_PATH)) as conn:
+            user = db.get_user(conn)
+    except (sqlite3.Error, OSError) as exc:
+        logger.exception("could not read the user from the database")
+        raise HTTPException(
+            status_code=500, detail="could not read the user from the database") from exc
+    if user is None:
+        logger.warning("refresh rejected: onboarding is not complete")
+        raise HTTPException(status_code=409, detail="complete onboarding before refreshing")
+    return mail.config_for(user, crypto.decrypt(user.imap_password))
+
+
 @app.get("/health")
 def health() -> HealthResponse:
     return HealthResponse()
@@ -86,7 +109,7 @@ def refresh() -> RefreshResponse:
         raise HTTPException(status_code=409, detail="a refresh is already in progress")
     try:
         logger.info("refresh started")
-        with ImapLoader(ImapConfig.from_env()) as loader:
+        with ImapLoader(_mail_config()) as loader:
             loaded = load_and_parse(loader)
             logger.info(
                 "emails loaded: %d parsed, %d failed", len(loaded.parsed), len(loaded.failed))
@@ -101,8 +124,8 @@ def refresh() -> RefreshResponse:
             logger.info(
                 "moved %d emails to %s and %d to %s",
                 len(processed), cfg.processed_folder, len(failed), cfg.failed_folder)
-    except LoaderConfigError as exc:
-        logger.exception("refresh failed: mail loader is misconfigured")
+    except crypto.SecretKeyError as exc:
+        logger.exception("refresh failed: the saved password cannot be read")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except LoaderError as exc:
         logger.exception("refresh failed: mail loader error")

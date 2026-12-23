@@ -22,6 +22,7 @@ class FakeIMAP:
     folders: ClassVar[dict] = {}  # destination folder name -> {uid: bytes}
     login_error = False
     select_status = "OK"
+    missing: ClassVar[set] = set()  # folder names that cannot be selected
     store_status = "OK"
     copy_error = False
     errors: ClassVar[dict] = {}  # (command, uid or None) -> exception raised once
@@ -74,6 +75,8 @@ class FakeIMAP:
         self.calls.append(("select", folder, readonly))
         self._check("select")
         self._fail_reconnect("select", self is not FakeIMAP.instances[0])
+        if folder.strip('"') in FakeIMAP.missing:
+            return "NO", [b"[NONEXISTENT] no such folder"]
         return FakeIMAP.select_status, [b""]
 
     def uid(self, command, *args):

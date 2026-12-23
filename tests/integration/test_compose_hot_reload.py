@@ -23,7 +23,7 @@ import pytest
 pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
-DUMMY_ENV = "CHEDDAR_IMAP_USER=ci@example.com\nCHEDDAR_IMAP_PASSWORD=not-a-real-password\n"
+DUMMY_ENV = "# These tests need no settings; Compose only requires the file.\n"
 PROBE_ROUTE = (
     "\n\n@app.get('/_hot_reload_probe')\n"
     "def _hot_reload_probe() -> dict[str, str]:\n"

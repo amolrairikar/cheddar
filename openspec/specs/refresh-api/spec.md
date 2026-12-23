@@ -71,10 +71,10 @@ The system SHALL provide a `POST /refresh` endpoint that loads emails from the c
 - **THEN** the system responds 404 and does not contact the mail server
 
 ### Requirement: Refresh error responses
-The system SHALL report refresh failures with distinct HTTP status codes and SHALL NOT include mail credentials in any response body. A missing or invalid mail configuration SHALL produce HTTP 500 with a message naming the missing setting. A failure to log in to, select the folder in, or search the mailbox, or to move emails to the processed or failed folder, SHALL produce HTTP 502. A failure to save results to the database SHALL produce HTTP 500; in that case nothing from the refresh SHALL be stored and no email SHALL be moved, so the emails remain in the pending folder for the next refresh.
+The system SHALL report refresh failures with distinct HTTP status codes and SHALL NOT include mail credentials in any response body. A refresh requested before a user exists SHALL produce HTTP 409 with a message saying to complete onboarding, without contacting the mail server. A missing or invalid mail configuration SHALL produce HTTP 500 with a message naming the missing setting. A failure to log in to, select the folder in, or search the mailbox, or to move emails to the processed or failed folder, SHALL produce HTTP 502. A failure to save results to the database SHALL produce HTTP 500; in that case nothing from the refresh SHALL be stored and no email SHALL be moved, so the emails remain in the pending folder for the next refresh.
 
 #### Scenario: Mail configuration missing
-- **WHEN** a client sends `POST /refresh` and a required mail credential setting is not configured
+- **WHEN** a user exists and a client sends `POST /refresh` without `CHEDDAR_SECRET_KEY` configured
 - **THEN** the system responds 500, the message names the missing setting, and no credential value appears in the body
 
 #### Scenario: Mail server rejects login
@@ -100,6 +100,10 @@ The system SHALL report refresh failures with distinct HTTP status codes and SHA
 #### Scenario: Retry after failed move does not duplicate
 - **WHEN** a refresh saves its transactions but moving emails fails with 502, leaving the emails in the pending folder, and a client sends `POST /refresh` again
 - **THEN** the second refresh responds 200, moves the emails, and the database holds exactly one transaction per email
+
+#### Scenario: Before onboarding
+- **WHEN** no user exists and a client sends `POST /refresh`
+- **THEN** the system responds 409 saying to complete onboarding
 
 ### Requirement: Single refresh at a time
 The system SHALL run at most one refresh at a time. A `POST /refresh` request received while a refresh is in progress SHALL be rejected with HTTP 409 without contacting the mail server. The system SHALL allow a new refresh once the previous one has finished, whether it succeeded or failed.
@@ -161,3 +165,14 @@ Every transaction saved by `POST /refresh` SHALL have the stored rules applied a
 #### Scenario: Rule failure fails the refresh
 - **WHEN** applying the rules to a parsed transaction fails
 - **THEN** the system responds 500, no parsed result is saved and no email is moved
+
+### Requirement: Mail settings source
+`POST /refresh` SHALL use the user's email, password and folder names, with the host from `CHEDDAR_IMAP_HOST` or its default. A saved password that cannot be decrypted SHALL be treated as an invalid mail configuration.
+
+#### Scenario: Saved settings
+- **WHEN** the user's pending folder is `alerts`
+- **THEN** refresh reads `alerts`
+
+#### Scenario: Unreadable password
+- **WHEN** the encryption key has changed
+- **THEN** refresh responds 500 naming `CHEDDAR_SECRET_KEY`, with no password in the body

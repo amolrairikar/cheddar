@@ -1,4 +1,4 @@
-"""IMAP connection settings, read from the environment."""
+"""IMAP connection settings."""
 
 from __future__ import annotations
 
@@ -17,8 +17,16 @@ class LoaderError(Exception):
     """Fetching mail from the IMAP server failed."""
 
 
-class LoaderConfigError(LoaderError):
-    """The loader configuration is incomplete."""
+class LoginRejectedError(LoaderError):
+    """The mail server refused the user name or password."""
+
+
+class MissingFoldersError(LoaderError):
+    """The mailbox lacks one or more of the configured folders."""
+
+    def __init__(self, folders: list[str]) -> None:
+        super().__init__("folders not found: " + ", ".join(folders))
+        self.folders = folders
 
 
 @dataclass(frozen=True)
@@ -32,19 +40,12 @@ class ImapConfig:
     failed_folder: str = DEFAULT_FAILED_FOLDER
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> ImapConfig:
+    def for_mailbox(
+        cls, user: str, password: str, folder: str, processed_folder: str, failed_folder: str,
+        env: Mapping[str, str] | None = None,
+    ) -> ImapConfig:
+        """Settings for one mailbox. Only the host is read from the environment."""
         env = os.environ if env is None else env
-        missing = [name for name in ("CHEDDAR_IMAP_USER", "CHEDDAR_IMAP_PASSWORD")
-                   if not env.get(name)]
-        if missing:
-            raise LoaderConfigError(
-                "missing environment variable(s): " + ", ".join(missing))
         return cls(
-            user=env["CHEDDAR_IMAP_USER"],
-            password=env["CHEDDAR_IMAP_PASSWORD"],
-            host=env.get("CHEDDAR_IMAP_HOST") or DEFAULT_HOST,
-            folder=env.get("CHEDDAR_IMAP_FOLDER") or DEFAULT_FOLDER,
-            processed_folder=(env.get("CHEDDAR_IMAP_PROCESSED_FOLDER")
-                              or DEFAULT_PROCESSED_FOLDER),
-            failed_folder=env.get("CHEDDAR_IMAP_FAILED_FOLDER") or DEFAULT_FAILED_FOLDER,
-        )
+            user=user, password=password, host=env.get("CHEDDAR_IMAP_HOST") or DEFAULT_HOST,
+            folder=folder, processed_folder=processed_folder, failed_folder=failed_folder)

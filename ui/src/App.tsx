@@ -1,3 +1,4 @@
+import { AccountPage } from '@/components/AccountPage'
 import { AppSidebar } from '@/components/AppSidebar'
 import { CategoriesPage } from '@/components/CategoriesPage'
 import { DashboardPage } from '@/components/DashboardPage'
@@ -6,12 +7,21 @@ import { RecurringPage } from '@/components/RecurringPage'
 import { ReportsPage } from '@/components/ReportsPage'
 import { RulesPage } from '@/components/RulesPage'
 import { TransactionsPage } from '@/components/TransactionsPage'
+import { UserGate } from '@/components/UserGate'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useRoute } from '@/lib/route'
 
 export default function App() {
+  return (
+    <UserGate>
+      <Shell />
+    </UserGate>
+  )
+}
+
+function Shell() {
   const route = useRoute()
   return (
     <TooltipProvider>
@@ -32,6 +42,8 @@ export default function App() {
               <CategoriesPage />
             ) : route === 'settings/rules' ? (
               <RulesPage />
+            ) : route === 'settings/account' ? (
+              <AccountPage />
             ) : route === 'investments' ? (
               <InvestmentsPage />
             ) : (

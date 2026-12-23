@@ -16,7 +16,7 @@ from typing import Self, cast
 
 from email_parser.parsing import Email
 
-from .config import ImapConfig, LoaderError
+from .config import ImapConfig, LoaderError, LoginRejectedError, MissingFoldersError
 
 log = logging.getLogger(__name__)
 
@@ -81,13 +81,21 @@ class ImapLoader:
     def _connect(self) -> imaplib.IMAP4_SSL:
         cfg = self.config
         log.info("connecting to %s:%s as %s", cfg.host, cfg.port, cfg.user)
+        failure = f"could not log in to {cfg.host} as {cfg.user}"
         try:
             conn = imaplib.IMAP4_SSL(cfg.host, cfg.port, timeout=TIMEOUT_SECONDS)
             self._conn = conn
-            conn.login(cfg.user, cfg.password)
         except (imaplib.IMAP4.error, OSError) as exc:
+            raise LoaderError(failure) from exc
+        try:
+            conn.login(cfg.user, cfg.password)
+        except (imaplib.IMAP4.abort, OSError) as exc:  # abort subclasses error
             self._close()
-            raise LoaderError(f"could not log in to {cfg.host} as {cfg.user}") from exc
+            raise LoaderError(failure) from exc
+        # ValueError: the name or password has characters IMAP login cannot send.
+        except (imaplib.IMAP4.error, ValueError) as exc:
+            self._close()
+            raise LoginRejectedError(failure) from exc
         return conn
 
     def __exit__(self, *exc_info) -> None:
@@ -134,6 +142,24 @@ class ImapLoader:
         if status != "OK":
             raise LoaderError(f"could not select folder {folder!r}")
         return conn.response("UIDVALIDITY")[1]
+
+    def verify_folders(self) -> None:
+        """Check that all three folders can be opened, without changing the mailbox."""
+        if self._conn is None:
+            raise LoaderError("loader is not connected; use it as a context manager")
+        cfg = self.config
+        missing = []
+        for folder in (cfg.folder, cfg.processed_folder, cfg.failed_folder):
+            try:
+                status, _ = self._conn.select(f'"{folder}"', readonly=True)
+            except (imaplib.IMAP4.abort, OSError) as exc:
+                raise LoaderError(f"could not check folder {folder!r}") from exc
+            except imaplib.IMAP4.error:
+                status = "NO"
+            if status != "OK":
+                missing.append(folder)
+        if missing:
+            raise MissingFoldersError(missing)
 
     def move(self, uids: list[str], destination: str) -> None:
         """Move the given messages from the pending folder to ``destination``.

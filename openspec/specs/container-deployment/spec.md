@@ -33,12 +33,12 @@ The system SHALL provide a Docker Compose configuration at the repository root t
 - **WHEN** the stack is running, with or without the development override
 - **THEN** the API and UI ports are not reachable on the host's non-loopback addresses
 
-### Requirement: API configuration from .env
-The Compose stack SHALL pass the variables in the repository's `.env` file to the API container, so the mail settings in `.env` are available to the API.
+### Requirement: API settings from .env
+The Compose stack SHALL pass the variables in the repository's `.env` file to the API container, so the mail host and encryption key in `.env` are available to the API.
 
-#### Scenario: Mail credentials reach the API
-- **WHEN** `.env` defines `CHEDDAR_IMAP_USER` and `CHEDDAR_IMAP_PASSWORD` and the stack is running
-- **THEN** `POST /refresh` uses those credentials to connect to the mailbox
+#### Scenario: Encryption key reaches the API
+- **WHEN** `.env` defines a valid `CHEDDAR_SECRET_KEY` and the stack is running
+- **THEN** `GET /user` reports that a usable key is configured
 
 #### Scenario: Missing .env
 - **WHEN** the stack is started without a `.env` file

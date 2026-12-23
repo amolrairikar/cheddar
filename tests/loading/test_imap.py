@@ -2,7 +2,14 @@ import imaplib
 import logging
 
 import pytest
-from email_parser.loading import ImapLoader, LoaderError, message_to_email
+from email_parser.loading import (
+    ImapLoader,
+    LoaderError,
+    LoginRejectedError,
+    MissingFoldersError,
+    message_to_email,
+)
+from email_parser.loading import imap as imap_module
 from imap_fakes import build
 
 
@@ -377,3 +384,63 @@ def test_fake_broken_connection_rejects_later_commands_only_on_itself(fake_imap)
         with pytest.raises(imaplib.IMAP4.abort):
             call()
     assert new.select("x")[0] == "OK"
+
+
+def test_verify_folders_checks_all_three_read_only(fake_imap, config):
+    with ImapLoader(config) as loader:
+        loader.verify_folders()
+    calls = fake_imap.instances[0].calls
+    assert [c for c in calls if c[0] == "select"] == [
+        ("select", '"transactions-pending"', True),
+        ("select", '"transactions-processed"', True),
+        ("select", '"transactions-failed"', True)]
+    assert not [c for c in calls if c[0] in ("uid", "expunge")]
+
+
+def test_verify_folders_names_every_missing_folder(fake_imap, config):
+    fake_imap.missing = {"transactions-processed", "transactions-failed"}
+    with ImapLoader(config) as loader, pytest.raises(MissingFoldersError) as exc:
+        loader.verify_folders()
+    assert exc.value.folders == ["transactions-processed", "transactions-failed"]
+
+
+def test_verify_folders_counts_a_refused_select_as_missing(fake_imap, config):
+    fake_imap.errors = {("select", None): imaplib.IMAP4.error("bad mailbox")}
+    with ImapLoader(config) as loader, pytest.raises(MissingFoldersError) as exc:
+        loader.verify_folders()
+    assert exc.value.folders == ["transactions-pending"]
+
+
+def test_verify_folders_network_failure(fake_imap, config):
+    fake_imap.errors = {("select", None): OSError("timed out")}
+    with ImapLoader(config) as loader, pytest.raises(LoaderError) as exc:
+        loader.verify_folders()
+    assert not isinstance(exc.value, MissingFoldersError)
+
+
+def test_verify_folders_needs_a_connection(config):
+    with pytest.raises(LoaderError, match="not connected"):
+        ImapLoader(config).verify_folders()
+
+
+def test_rejected_login_is_told_apart_from_network_failures(fake_imap, config, monkeypatch):
+    fake_imap.login_error = True
+    with pytest.raises(LoginRejectedError), ImapLoader(config):
+        pass
+
+    def timeout(self, user, password):
+        raise OSError("timed out")
+
+    monkeypatch.setattr(fake_imap, "login", timeout)
+    with pytest.raises(LoaderError) as exc, ImapLoader(config):
+        pass
+    assert not isinstance(exc.value, LoginRejectedError)
+
+
+def test_unreachable_server(config, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(imap_module.imaplib, "IMAP4_SSL", refuse)
+    with pytest.raises(LoaderError, match="could not log in"), ImapLoader(config):
+        pass

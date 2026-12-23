@@ -18,7 +18,7 @@ export class Sidebar {
   }
 
   /** The entries under the Settings heading. */
-  settingsLink(name: 'Categories'): Locator {
+  settingsLink(name: 'Categories' | 'Rules' | 'Account'): Locator {
     return this.settings.getByRole('link', { name })
   }
 }

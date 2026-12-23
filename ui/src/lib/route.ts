@@ -8,6 +8,7 @@ export type Route =
   | 'reports'
   | 'settings/categories'
   | 'settings/rules'
+  | 'settings/account'
 
 /** The page a URL hash selects; no hash or an unknown one selects the Dashboard. */
 export function parseRoute(hash: string): Route {
@@ -18,7 +19,8 @@ export function parseRoute(hash: string): Route {
     name === 'recurring' ||
     name === 'reports' ||
     name === 'settings/categories' ||
-    name === 'settings/rules'
+    name === 'settings/rules' ||
+    name === 'settings/account'
   )
     return name
   return 'dashboard'

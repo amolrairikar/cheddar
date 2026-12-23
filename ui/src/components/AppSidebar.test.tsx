@@ -65,6 +65,15 @@ describe('Dashboard entry', () => {
 })
 
 describe('Settings entries', () => {
+  it('lists Account after Rules, current only on its page', () => {
+    renderSidebar('settings/account')
+    const account = screen.getByRole('link', { name: 'Account' })
+    expect(account).toHaveAttribute('href', '#settings/account')
+    expect(account).toHaveAttribute('aria-current', 'page')
+    const names = screen.getAllByRole('link').map((l) => l.textContent)
+    expect(names.indexOf('Account')).toBe(names.indexOf('Rules') + 1)
+  })
+
   it('lists Categories then Rules, each current only on its page', () => {
     renderSidebar('settings/rules')
     const rules = screen.getByRole('link', { name: 'Rules' })
