@@ -4,24 +4,16 @@ Defines how Cheddar loads emails from an IMAP mailbox using an email address and
 
 ## Requirements
 
-### Requirement: Configuration from environment
-The system SHALL read the IMAP user and app password from the environment variables `CHEDDAR_IMAP_USER` and `CHEDDAR_IMAP_PASSWORD`, and SHALL allow overriding the host, the pending folder, the processed folder and the failed folder via `CHEDDAR_IMAP_HOST`, `CHEDDAR_IMAP_FOLDER`, `CHEDDAR_IMAP_PROCESSED_FOLDER` and `CHEDDAR_IMAP_FAILED_FOLDER`. The defaults SHALL be host `imap.gmail.com` (TLS, port 993), pending folder `transactions-pending`, processed folder `transactions-processed` and failed folder `transactions-failed`. Explicit values supplied by the caller SHALL be usable instead of the environment.
+### Requirement: Loader configuration
+The loader SHALL take the IMAP user, password and pending, processed and failed folder names from its caller, and SHALL NOT read them from the environment. The host SHALL be `CHEDDAR_IMAP_HOST`, or `imap.gmail.com` when not set, using TLS on port 993.
 
-#### Scenario: Required variables present
-- **WHEN** `CHEDDAR_IMAP_USER` and `CHEDDAR_IMAP_PASSWORD` are set and the optional variables are not
-- **THEN** the configuration uses host `imap.gmail.com`, port 993, folder `transactions-pending`, processed folder `transactions-processed` and failed folder `transactions-failed`
+#### Scenario: Default host
+- **WHEN** `CHEDDAR_IMAP_HOST` is not set
+- **THEN** the loader connects to `imap.gmail.com` on port 993
 
-#### Scenario: Optional overrides
-- **WHEN** `CHEDDAR_IMAP_FOLDER` is set to `INBOX`
-- **THEN** the configuration uses folder `INBOX`
-
-#### Scenario: Destination folder overrides
-- **WHEN** `CHEDDAR_IMAP_PROCESSED_FOLDER` is set to `done` and `CHEDDAR_IMAP_FAILED_FOLDER` is set to `broken`
-- **THEN** the configuration uses processed folder `done` and failed folder `broken`
-
-#### Scenario: Missing required variable
-- **WHEN** `CHEDDAR_IMAP_PASSWORD` is not set
-- **THEN** loading the configuration fails with a configuration error that names the missing variable and does not include any credential value
+#### Scenario: Old variables ignored
+- **WHEN** `CHEDDAR_IMAP_FOLDER` is `INBOX` and the caller supplies `alerts`
+- **THEN** the loader reads `alerts`
 
 ### Requirement: Conversion to the email model
 The system SHALL convert each fetched message into the parsing layer's `Email` with string values for message id, sender, subject, date, plain-text body and HTML body. The sender SHALL be the decoded From header, including any display name and the address (surrounding quotes around the display name MAY be dropped). The date SHALL be normalized to UTC ISO 8601. A missing body part SHALL yield an empty string. When a message has no Message-ID header, the message's IMAP UID SHALL be used as its message id.

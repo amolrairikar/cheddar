@@ -163,6 +163,12 @@ def main() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     from contextlib import closing
     with closing(db.connect(str(path))) as conn, conn:
+        # Without a user the UI shows onboarding. No test signs in to mail with this one.
+        db.create_user(conn, {
+            "first_name": "Alex", "imap_user": "alex@example.com", "imap_password": "unused",
+            "pending_folder": "transactions-pending",
+            "processed_folder": "transactions-processed",
+            "failed_folder": "transactions-failed"})
         if not args.no_transactions:
             seed_transactions(conn, args.extra)
         if args.recurring:

@@ -38,17 +38,27 @@ _TRANSACTIONS_DEFINITION = """(
     notes TEXT,
     transaction_date TEXT,
     split_group_id TEXT,
-    pinned_fields TEXT
+    pinned_fields TEXT,
+    user_id TEXT REFERENCES users(user_id)
 )"""
 
 _TRANSACTION_COLUMNS = (
     "id", "source_email_id", "original_merchant", "original_amount", "original_account_name",
     "transaction_timestamp", "category", "transaction_type", "deleted_at", "merchant", "amount",
     "friendly_account_name", "reviewed_at", "notes", "transaction_date", "split_group_id",
-    "pinned_fields",
+    "pinned_fields", "user_id",
 )
 
 CATEGORY_GROUPS = ("Income", "Expenses")
+
+# The tables whose rows belong to the user. Other tables belong through one of these.
+_OWNED_TABLES = (
+    "transactions", "investment_positions", "investment_accounts", "categories", "rules")
+
+# The columns of ``users`` a caller sets; ``imap_password`` holds it encrypted.
+_USER_FIELDS = (
+    "first_name", "imap_user", "imap_password",
+    "pending_folder", "processed_folder", "failed_folder")
 
 # The fields a rule can set and so the user can pin by editing them, in the order they are listed.
 PINNABLE_FIELDS = ("merchant", "category", "transaction_type", "notes", "tags", "reviewed")
@@ -61,6 +71,18 @@ _CATEGORY_GROUP_DEFINITION = (
     "category_group TEXT NOT NULL DEFAULT 'Expenses' CHECK (category_group IN ('Income', 'Expenses'))")
 
 SCHEMA = f"""
+-- The one person using the app. ``singleton`` allows only one row.
+CREATE TABLE IF NOT EXISTS users (
+    user_id TEXT PRIMARY KEY,
+    first_name TEXT NOT NULL,
+    imap_user TEXT NOT NULL,
+    imap_password TEXT NOT NULL,
+    pending_folder TEXT NOT NULL,
+    processed_folder TEXT NOT NULL,
+    failed_folder TEXT NOT NULL,
+    singleton INTEGER NOT NULL DEFAULT 1 UNIQUE CHECK (singleton = 1)
+);
+
 CREATE TABLE IF NOT EXISTS transactions {_TRANSACTIONS_DEFINITION};
 
 CREATE TABLE IF NOT EXISTS transaction_tags (
@@ -185,6 +207,53 @@ class RecurrenceUnlinkError(ValueError):
     """The transaction is not a member of a recurring transaction, or is the one holding the rule."""
 
 
+class UserExistsError(ValueError):
+    """There is already a user."""
+
+
+@dataclass(frozen=True)
+class User:
+    user_id: str
+    first_name: str
+    imap_user: str
+    imap_password: str = field(repr=False)  # encrypted
+    pending_folder: str
+    processed_folder: str
+    failed_folder: str
+
+
+def get_user(conn: sqlite3.Connection) -> User | None:
+    row = conn.execute(f"SELECT user_id, {', '.join(_USER_FIELDS)} FROM users").fetchone()
+    return None if row is None else User(*row)
+
+
+def create_user(conn: sqlite3.Connection, fields: Mapping[str, str]) -> User:
+    """Add the user and give them every row already stored, such as the default categories.
+
+    The caller's transaction makes both happen or neither.
+    """
+    user = User(user_id=str(uuid.uuid4()), **{name: fields[name] for name in _USER_FIELDS})
+    columns = ("user_id", *_USER_FIELDS)
+    try:
+        conn.execute(
+            f"INSERT INTO users ({', '.join(columns)})"
+            f" VALUES ({', '.join('?' * len(columns))})",
+            [getattr(user, name) for name in columns])
+    except sqlite3.IntegrityError as exc:
+        raise UserExistsError("a user already exists") from exc
+    for table in _OWNED_TABLES:
+        conn.execute(f"UPDATE {table} SET user_id = ? WHERE user_id IS NULL", (user.user_id,))
+    return user
+
+
+def update_user(conn: sqlite3.Connection, changes: Mapping[str, str]) -> None:
+    names = [name for name in _USER_FIELDS if name in changes]
+    if names:
+        conn.execute(
+            f"UPDATE users SET {', '.join(f'{name} = ?' for name in names)}",
+            [changes[name] for name in names])
+
+
 # Edits that are not columns: ``recurrence`` and ``recurring_transaction_id`` (only ever null,
 # to unlink) are applied after the columns.
 _OTHER_EDITS = frozenset({"tags", "reviewed", "recurrence", "recurring_transaction_id"})
@@ -218,6 +287,7 @@ def connect(path: str) -> sqlite3.Connection:
         conn.create_function("casefold", 1, _casefold, deterministic=True)
         conn.executescript(SCHEMA)
         _upgrade(conn)
+        _create_owner_triggers(conn)
         _migrate_original_defaults(conn)
         _seed_categories(conn)
     except BaseException:
@@ -236,7 +306,7 @@ def _upgrade(conn: sqlite3.Connection) -> None:
     if "account" in columns and "original_account_name" not in columns:
         conn.execute("ALTER TABLE transactions RENAME COLUMN account TO original_account_name")
     for column in ("deleted_at", "merchant", "amount", "friendly_account_name",
-                   "reviewed_at", "notes", "transaction_date", "split_group_id"):
+                   "reviewed_at", "notes", "transaction_date", "split_group_id", "user_id"):
         if column not in columns:
             conn.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
     if "pinned_fields" not in columns:
@@ -245,6 +315,19 @@ def _upgrade(conn: sqlite3.Connection) -> None:
     category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
     if "category_group" not in category_columns:
         conn.execute(f"ALTER TABLE categories ADD COLUMN {_CATEGORY_GROUP_DEFINITION}")
+    for table in _OWNED_TABLES:
+        if "user_id" not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT REFERENCES users(user_id)")
+
+
+def _create_owner_triggers(conn: sqlite3.Connection) -> None:
+    """Give each new row to the user. Runs after ``_upgrade``: a table rebuild drops triggers."""
+    for table in _OWNED_TABLES:
+        conn.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {table}_owner AFTER INSERT ON {table}"
+            " WHEN NEW.user_id IS NULL BEGIN"
+            f" UPDATE {table} SET user_id = (SELECT user_id FROM users) WHERE rowid = NEW.rowid;"
+            " END")
 
 
 # Every value an older database holds in these was entered by the user, because parsed emails

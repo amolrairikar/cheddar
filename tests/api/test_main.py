@@ -1,43 +1,60 @@
 import imaplib
 import json
-import os
 import socket
 import sqlite3
 from contextlib import closing
 
+import crypto
 import db
 import main
 import pytest
 from case_files import case_eml
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from imap_fakes import FakeIMAP, build
 
 USER, PASSWORD = "me@example.com", "s3cret-pw"
 
 
+SECRET_KEY = Fernet.generate_key().decode()
+
+
 @pytest.fixture(autouse=True)
 def no_live_imap(fake_imap, monkeypatch):
-    """Every API test runs against FakeIMAP with dummy credentials.
+    """Every API test runs against FakeIMAP with a throwaway encryption key.
 
-    Any attempt to open a real socket fails loudly, and credentials from the
-    developer's shell are replaced so they can never be used.
+    Any attempt to open a real socket fails loudly.
     """
     def refuse(*args, **kwargs):
         raise AssertionError("live network call in test")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
-    monkeypatch.setenv("CHEDDAR_IMAP_USER", USER)
-    monkeypatch.setenv("CHEDDAR_IMAP_PASSWORD", PASSWORD)
-    for name in ("CHEDDAR_IMAP_HOST", "CHEDDAR_IMAP_FOLDER",
-                 "CHEDDAR_IMAP_PROCESSED_FOLDER", "CHEDDAR_IMAP_FAILED_FOLDER"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CHEDDAR_SECRET_KEY", SECRET_KEY)
+    monkeypatch.delenv("CHEDDAR_IMAP_HOST", raising=False)
+
+
+def add_user(path, **changes):
+    """A user whose mail settings are the ones FakeIMAP expects."""
+    fields = {
+        "first_name": "Alex", "imap_user": USER, "imap_password": crypto.encrypt(PASSWORD),
+        "pending_folder": "transactions-pending",
+        "processed_folder": "transactions-processed",
+        "failed_folder": "transactions-failed", **changes}
+    with closing(db.connect(str(path))) as conn, conn:
+        return db.create_user(conn, fields)
+
+
+def change_user(path, **changes):
+    with closing(db.connect(str(path))) as conn, conn:
+        db.update_user(conn, changes)
 
 
 @pytest.fixture(autouse=True)
-def database(tmp_path, monkeypatch):
-    """Every API test writes to a throwaway database, never a real one."""
+def database(tmp_path, monkeypatch, no_live_imap):
+    """Every API test writes to a throwaway database with a user, never a real one."""
     path = tmp_path / "test.db"
     monkeypatch.setattr(db, "DB_PATH", str(path))
+    add_user(path)
     return path
 
 
@@ -51,16 +68,14 @@ def client():
     return TestClient(main.app)
 
 
-def test_no_live_imap_and_dummy_credentials():
+def test_no_live_imap():
     assert imaplib.IMAP4_SSL is FakeIMAP
-    assert os.environ["CHEDDAR_IMAP_USER"] == USER
     with socket.socket() as sock, pytest.raises(AssertionError, match="live network call"):
         sock.connect(("127.0.0.1", 1))
 
 
 def test_health_needs_no_credentials(client, monkeypatch):
-    monkeypatch.delenv("CHEDDAR_IMAP_USER")
-    monkeypatch.delenv("CHEDDAR_IMAP_PASSWORD")
+    monkeypatch.delenv("CHEDDAR_SECRET_KEY")
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
@@ -125,8 +140,8 @@ def test_second_refresh_has_nothing_to_reprocess(client):
         "parsed_count": 0, "failed_count": 0, "parsed": [], "failed": []}
 
 
-def test_refresh_uses_configured_destination_folders(client, monkeypatch):
-    monkeypatch.setenv("CHEDDAR_IMAP_PROCESSED_FOLDER", "done")
+def test_refresh_uses_configured_destination_folders(client, database):
+    change_user(database, processed_folder="done")
     FakeIMAP.folders["done"] = {}
     FakeIMAP.messages = {"1": case_eml("chase/card_alert")}
     assert client.post("/refresh").status_code == 200
@@ -142,12 +157,42 @@ def test_missing_destination_folder_is_502(client):
     assert set(FakeIMAP.messages) == {"1"}
 
 
-def test_missing_config_is_500(client, monkeypatch):
-    monkeypatch.delenv("CHEDDAR_IMAP_PASSWORD")
+def test_refresh_uses_the_saved_settings(client, database):
+    change_user(database, pending_folder="alerts")
+    assert client.post("/refresh").status_code == 200
+    assert ("login", USER) in FakeIMAP.instances[0].calls
+    assert ("select", '"alerts"', True) in FakeIMAP.instances[0].calls
+
+
+@pytest.mark.parametrize("key", [None, Fernet.generate_key().decode()])
+def test_unreadable_password_is_500(client, monkeypatch, key):
+    if key is None:
+        monkeypatch.delenv("CHEDDAR_SECRET_KEY")
+    else:
+        monkeypatch.setenv("CHEDDAR_SECRET_KEY", key)
     response = client.post("/refresh")
     assert response.status_code == 500
-    assert "CHEDDAR_IMAP_PASSWORD" in response.json()["detail"]
+    assert "CHEDDAR_SECRET_KEY" in response.json()["detail"]
     assert PASSWORD not in response.text
+    assert FakeIMAP.instances == []
+
+
+def test_refresh_before_onboarding_is_409(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "new.db"))
+    response = client.post("/refresh")
+    assert response.status_code == 409
+    assert "onboarding" in response.json()["detail"]
+    assert FakeIMAP.instances == []
+    assert not main._refresh_lock.locked()
+
+
+def test_unreadable_user_is_500(client, monkeypatch):
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(db, "get_user", boom)
+    response = client.post("/refresh")
+    assert response.status_code == 500
     assert FakeIMAP.instances == []
 
 
@@ -285,9 +330,9 @@ def test_concurrent_refresh_is_409(client):
 def test_lock_released_after_success_and_errors(client, monkeypatch):
     assert client.post("/refresh").status_code == 200
 
-    monkeypatch.delenv("CHEDDAR_IMAP_PASSWORD")
+    monkeypatch.delenv("CHEDDAR_SECRET_KEY")
     assert client.post("/refresh").status_code == 500
-    monkeypatch.setenv("CHEDDAR_IMAP_PASSWORD", PASSWORD)
+    monkeypatch.setenv("CHEDDAR_SECRET_KEY", SECRET_KEY)
     assert client.post("/refresh").status_code == 200
 
     FakeIMAP.login_error = True

@@ -1,6 +1,6 @@
 # Email Inbox Setup
 
-1. Create 3 labels/folders in your email inbox: transactions-pending, transactions-failed, and transactions-processed
+1. Create 3 labels/folders in your email inbox: transactions-pending, transactions-failed, and transactions-processed. You can use other names; enter the ones you chose during onboarding or under Settings > Account.
 
 2. Set up the following email filtering rules for the banks/brokerages you use:
 

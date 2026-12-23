@@ -1282,3 +1282,41 @@ def test_split_group_shows_only_while_two_parts_are_active(conn):
         db.restore_transactions(conn, [second["id"]])
     assert {i["split_group_id"] for i in db.list_transactions(conn, deleted=False)} == {
         first["split_group_id"]}
+
+
+def test_tables_without_an_owner_column_get_one(tmp_path):
+    path = str(tmp_path / "old.db")
+    tables = ("investment_positions", "investment_accounts", "categories", "rules")
+    with closing(db.connect(path)) as conn:
+        for table in ("transactions", *tables):
+            conn.execute(f"DROP TRIGGER {table}_owner")
+        for table in tables:
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN user_id")
+        before = conn.execute("SELECT name, color FROM categories ORDER BY name").fetchall()
+    with closing(db.connect(path)) as conn:
+        assert conn.execute("SELECT name, color FROM categories ORDER BY name").fetchall() == before
+        for table in tables:
+            assert "user_id" in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        assert db.get_user(conn) is None
+
+
+def test_only_one_user(conn):
+    fields = {"first_name": "Alex", "imap_user": "a@b.c", "imap_password": "token",
+              "pending_folder": "p", "processed_folder": "d", "failed_folder": "f"}
+    created = db.create_user(conn, fields)
+    with pytest.raises(db.UserExistsError):
+        db.create_user(conn, fields)
+    db.update_user(conn, {})
+    assert db.get_user(conn) == created
+    assert "token" not in repr(created)
+
+
+def test_user_id_is_a_foreign_key(conn):
+    tables = ("transactions", "investment_positions", "investment_accounts", "categories", "rules")
+    for table in tables:
+        keys = {(row[2], row[3], row[4]) for row in conn.execute(f"PRAGMA foreign_key_list({table})")}
+        assert ("users", "user_id", "user_id") in keys, table
+    db.save_transaction(conn, tx(), "<fk@x>")
+    for table in ("transactions", "categories"):
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            conn.execute(f"UPDATE {table} SET user_id = 'nobody'")

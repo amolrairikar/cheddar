@@ -7,6 +7,7 @@ import {
   Settings,
   Tag,
   TrendingUp,
+  UserRound,
   type LucideIcon,
 } from 'lucide-react'
 import { Logo } from '@/components/Logo'
@@ -107,6 +108,22 @@ export function AppSidebar({ route }: { route: Route }) {
                 >
                   <ListOrdered />
                   <span>Rules</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className="ml-3.5 h-10 w-[calc(100%-0.875rem)] text-[15px] group-data-[collapsible=icon]:ml-0 group-data-[collapsible=icon]:w-8"
+                  isActive={route === 'settings/account'}
+                  tooltip="Account"
+                  render={
+                    <a
+                      href="#settings/account"
+                      aria-current={route === 'settings/account' ? 'page' : undefined}
+                    />
+                  }
+                >
+                  <UserRound />
+                  <span>Account</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>

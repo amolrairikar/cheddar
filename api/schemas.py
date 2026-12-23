@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 from email_parser.loading import LoadResult
 from email_parser.parsing.models import ParseResult, PositionSummary
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -684,3 +685,63 @@ class RulePreviewResponse(BaseModel):
     unchanged: int
     skipped: int
     sample: list[PreviewSampleItem]
+
+
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
+def _require_email(value: str) -> str:
+    if not _EMAIL.fullmatch(value):
+        raise ValueError("must be an email address")
+    return value
+
+
+def _require_folder(value: str) -> str:
+    """Printable ASCII without what would end or escape a quoted IMAP folder name."""
+    if not (value.isascii() and value.isprintable()) or '"' in value or "\\" in value:
+        raise ValueError('must use printable ASCII characters other than " and \\')
+    return value
+
+
+_Trimmed = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
+FirstName = _Trimmed
+EmailAddress = Annotated[_Trimmed, AfterValidator(_require_email)]
+FolderName = Annotated[_Trimmed, AfterValidator(_require_folder)]
+
+
+class UserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    first_name: FirstName
+    email: EmailAddress
+    password: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+    pending_folder: FolderName
+    processed_folder: FolderName
+    failed_folder: FolderName
+
+
+class UserUpdate(BaseModel):
+    """Only the fields to change. A blank or omitted password keeps the saved one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    first_name: FirstName | None = None
+    email: EmailAddress | None = None
+    password: Annotated[str, StringConstraints(max_length=1024)] | None = None
+    pending_folder: FolderName | None = None
+    processed_folder: FolderName | None = None
+    failed_folder: FolderName | None = None
+
+
+class UserOut(BaseModel):
+    user_id: str
+    first_name: str
+    email: str
+    pending_folder: str
+    processed_folder: str
+    failed_folder: str
+
+
+class UserResponse(BaseModel):
+    user: UserOut | None
+    secret_key_configured: bool
